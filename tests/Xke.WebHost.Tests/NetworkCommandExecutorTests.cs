@@ -34,6 +34,15 @@ public sealed class NetworkCommandExecutorTests
         Assert.Contains("192.0.2.1", Assert.IsType<List<string>>(adapter["default_gateway"]));
     }
 
+    [Fact]
+    public void IpConfigParser_PreservesPrimaryIpv4WhenAdditionalSourceIpsFollow()
+    {
+        const string text = "Ethernet adapter Campus:\n   IPv4 地址 . . . . . . . . . . . . : 192.0.2.8(首选)\n   子网掩码  . . . . . . . . . . . . : 255.255.255.0\n   IPv4 地址 . . . . . . . . . . . . : 192.0.2.9(首选)\n   子网掩码  . . . . . . . . . . . . : 255.255.255.0\n";
+        var adapter = Assert.Single(NetworkService.ParseIpConfigOutput(text));
+        Assert.Equal("192.0.2.8", adapter["ipv4"]);
+        Assert.Equal("255.255.255.0", adapter["subnet_mask"]);
+    }
+
     [DllImport("kernel32.dll")]
     private static extern uint GetOEMCP();
 }

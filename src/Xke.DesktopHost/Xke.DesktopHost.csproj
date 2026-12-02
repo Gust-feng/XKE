@@ -42,6 +42,9 @@
     <None Include="$(PkgSystem_Numerics_Tensors)/LICENSE.TXT" Link="ocr/TENSORS-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="$(PkgSystem_Numerics_Tensors)/THIRD-PARTY-NOTICES.TXT" Link="ocr/TENSORS-NOTICES.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
+  <ItemGroup Condition="'$(BandwidthComponentSha256)' != ''">
+    <AssemblyMetadata Include="Xke.Bandwidth.Sha256" Value="$(BandwidthComponentSha256)" />
+  </ItemGroup>
   <Target Name="PrepareCaptchaAssets">
     <Exec Command="pwsh -NoProfile -File &quot;$(MSBuildThisFileDirectory)..\..\tools\prepare-captcha-assets.ps1&quot;" />
   </Target>

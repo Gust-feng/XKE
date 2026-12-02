@@ -278,18 +278,6 @@
       }
     ]
   },
-  "networkSummary": {
-    "configured": true,
-    "available": true,
-    "cached": false,
-    "updated_at": "2026-10-13T08:00:00+08:00",
-    "message": "",
-    "account_status": "正常",
-    "plan_name": "演示校园套餐",
-    "billing_method": "按月",
-    "period_start": "2026-10-01",
-    "period_end": "2026-10-31"
-  },
   "networkConfig": {
     "settings": {
       "provider": "campus",

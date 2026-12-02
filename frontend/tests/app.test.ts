@@ -21,11 +21,11 @@ import { TermCap } from '../src/editions/one/SwissWeek'
 const emptyStore = (): ReturnType<typeof useStore> => ({
   preview: false, phase: 'anonymous', user: null, authOpen: false, authBusy: false, authError: '', captcha: null,
   schedule: null, get semesterSchedule() { return this.schedule?.scope === 'semester' ? this.schedule : null }, get currentSchedule() { return this.schedule }, browsing: false, settings: null, net: null, netBusy: false, netError: '', syncing: false, refreshing: false, scheduleError: '', selectedWeek: 1,
-  weekLoaded: false, jobs: null, jobsError: '', networkConfig: null, networkSummary: null, summaryBusy: false, summaryError: '', view: 'week', sheet: null, toast: null,
+  weekLoaded: false, jobs: null, jobsError: '', networkConfig: null, view: 'week', sheet: null, toast: null,
   setView: vi.fn(), openSheet: vi.fn(), notify: vi.fn(), login: vi.fn(), connect: vi.fn(), submitCaptcha: vi.fn(),
   openAuth: vi.fn(), cancelAuth: vi.fn(), logout: vi.fn(), sync: vi.fn(), selectWeek: vi.fn(), selectTerm: vi.fn(),
   refreshNet: vi.fn(), toggleNet: vi.fn(), kick: vi.fn(), updateSettings: vi.fn(), updateNickname: vi.fn(), loadNetworkConfig: vi.fn(),
-  saveNetworkConfig: vi.fn(), refreshJobs: vi.fn(), loadNetworkSummary: vi.fn(),
+  saveNetworkConfig: vi.fn(), refreshJobs: vi.fn(),
 })
 const render = () => renderToStaticMarkup(createElement(App))
 const workspace = () => ({ student: auth().student, connected: false, settings: adaptSettings(auth().settings, auth().student.student_id), schedule: adaptWeek(week()) })
@@ -276,7 +276,7 @@ describe('focused runtime surfaces', () => {
     expect(html).not.toContain('本月已用')
     expect(html).not.toContain('18<small>.4</small><em>GB')
     expect(html).toContain('<dt>IP</dt><dd class="num lat">192.0.2.2')
-    expect(html).not.toContain('连接设置')
+    expect(html).toContain('data-network-config-trigger')
     expect(html).not.toContain('>配置</button>')
   })
 })
@@ -548,7 +548,7 @@ describe('quiet network information hierarchy', () => {
     expect(html).toContain('class="one-field"')
     expect(html).toContain('class="one-status-note sw-in"')
     expect(html).toContain('class="one-nr-account"')
-    expect(html).not.toContain('>连接设置</span>')
+    expect(html).toContain('>连接设置</span>')
     expect(html).not.toContain('aria-label="自动保持连接"')
     expect(html).not.toContain('ACCOUNT-MUST-NOT-RENDER')
     expect(html).toContain('<dt>IP</dt><dd class="num lat">192.0.2.75')
@@ -557,10 +557,8 @@ describe('quiet network information hierarchy', () => {
     expect(html).not.toContain('class="one-meta')
     expect(html).not.toContain('暂无设备信息')
   })
-  it('has exactly one connection settings entry, in settings, not in the network rail', () => {
+  it('has exactly one connection settings entry, in the network rail, not in settings', () => {
     ready()
-    expect(render()).not.toContain('data-network-config-trigger')
-    state.current.view = 'settings'
     const html = render()
     expect(html.match(/data-network-config-trigger/g)).toHaveLength(1)
     const start = html.indexOf('data-network-config-trigger')
@@ -569,6 +567,10 @@ describe('quiet network information hierarchy', () => {
     expect(row).toContain('data-course-text="title">连接设置</span>')
     expect(row).toContain('M4 10h12M11 5l5 5-5 5')
     expect(html).not.toContain('class="nc"')
+    state.current.view = 'settings'
+    const settingsHtml = render()
+    expect(settingsHtml).not.toContain('data-network-config-trigger')
+    expect(settingsHtml).not.toContain('连接设置')
   })
   it('settings rail shows personal info; the portal login is one entry in the timetable column', () => {
     ready()
@@ -580,18 +582,13 @@ describe('quiet network information hierarchy', () => {
     const col = html.slice(html.indexOf('st-col st-a'), html.indexOf('st-col st-b'))
     expect(col).toContain('教务登录')
   })
-  it('uses self-service account facts without filling the rail with connection settings', () => {
+  it('keeps the network rail focused on IP and connection settings without retired self-service summary facts', () => {
     ready()
-    state.current.networkSummary = { configured: true, available: true, cached: false, updated_at: null, message: '',
-      account_status: '正常', plan_name: '合成校园套餐', billing_method: '按月', period_start: '2026-10-01', period_end: '2026-10-31' }
     const html = render()
-    expect(html).toContain('合成校园套餐')
-    expect(html).toContain('正常')
-    expect(html).toContain('按月')
-    expect(html).not.toContain('2026.10.01')
-    expect(html).not.toContain('2026.10.31')
-    expect(html).not.toContain('<dt>周期</dt>')
     expect(html).toContain('<dt>IP</dt>')
+    expect(html).not.toContain('套餐')
+    expect(html).not.toContain('计费')
+    expect(html).not.toContain('<dt>周期</dt>')
     expect(html).not.toContain('余额')
     expect(html).not.toContain('class="nc"')
     expect(html).not.toContain('>认证门户<')
@@ -608,9 +605,9 @@ describe('quiet network information hierarchy', () => {
     expect(html).not.toContain('>DNS<')
   })
 
-  it.each([false, true])('renders an accessible vector refresh control and reflects summary loading (%s)', (busy) => {
+  it.each([false, true])('renders an accessible vector refresh control and reflects network loading (%s)', (busy) => {
     ready()
-    state.current.summaryBusy = busy
+    state.current.netBusy = busy
     const html = render()
     expect(html).toContain('aria-label="刷新校园网信息"')
     expect(html).toContain('viewBox="0 0 24 24"')
@@ -622,7 +619,7 @@ describe('quiet network information hierarchy', () => {
   it('opens connection settings as a card dialog instead of extending the rail', () => {
     ready()
     state.current.sheet = { type: 'network' }
-    state.current.view = 'settings'
+    state.current.view = 'net'
     state.current.networkConfig = { settings: account().network, campus_account: 'SYNTHETIC', credentials: {} }
     const html = render()
     expect(html).toContain('aria-expanded="true"')
@@ -705,6 +702,8 @@ describe('latest-term settings summary', () => {
     expect(html).toContain('<dt>学期</dt><dd>大一上学期</dd>')
     expect(html).not.toContain('HISTORICAL-TERM')
     expect(html.match(/class="one-sf-d"/g)).toHaveLength(15)
+    expect(html).toContain('class="one-sf-stat"')
+    expect(html).not.toContain('点按重组')
   })
   it('withholds the semester dot total when only a week is available', () => {
     const user = workspace()
@@ -759,12 +758,12 @@ describe('reminder and automatic schedule settings', () => {
     const user = workspace()
     Object.assign(state.current, { phase: 'ready', user, settings: { ...user.settings, desktopSupported: true, remindBefore: 0 }, schedule: user.schedule, view: 'settings' })
   }
-  it('keeps the three-column settings and offers a useful lead time without enabling reminders', () => {
+  it('keeps balanced two-column settings and centralizes campus keepalive in the network view', () => {
     ready()
     const html = render()
     expect(html).toContain('st-col st-a')
     expect(html).toContain('st-col st-b')
-    expect(html).toContain('st-col st-c')
+    expect(html).not.toContain('st-col st-c')
     expect(html).toContain('st-reminder')
     expect(html).toMatch(/aria-checked="true"[^>]*>.*?<span>关<\/span>/s)
     expect(html).toContain('<span>15</span>')
@@ -773,12 +772,14 @@ describe('reminder and automatic schedule settings', () => {
     expect(html).not.toContain('<span>5</span>')
     expect(state.current.updateSettings).not.toHaveBeenCalled()
   })
-  it('keeps settings rows to their primary labels and controls', () => {
+  it('keeps settings rows to their primary labels and controls without duplicating campus network', () => {
     ready()
     const html = render()
     expect(html).toContain('教务登录')
     expect(html).toContain('课前提醒')
-    expect(html).toContain('连接设置')
+    expect(html).toContain('应用更新')
+    expect(html).not.toContain('自动保持连接')
+    expect(html).not.toContain('连接设置')
     expect(html).not.toContain('更换学号或密码')
     expect(html).not.toContain('校园网账号与运营商')
     expect(html).not.toContain('<em>')
@@ -844,5 +845,124 @@ describe('personal display name', () => {
     expect(render()).toContain('aria-label="修改昵称，当前自选昵称"')
     state.current.user!.student.use_nickname = false
     expect(render()).toContain('aria-label="修改昵称，当前测试学生"')
+  })
+})
+
+describe('optional campus eportal plugin UI', () => {
+  function readyNet() {
+    const user = workspace()
+    Object.assign(state.current, { phase: 'ready', user, settings: user.settings, schedule: user.schedule, view: 'net' })
+    state.current.net = {
+      online: false, account: '', ip: '10.10.2.8', since: null, usedGB: null, devices: [],
+      intranet: true, internet: false, devicesSupported: false,
+    }
+  }
+
+  it('keeps standard network config untouched when eportal component is absent', () => {
+    readyNet()
+    state.current.sheet = { type: 'network' }
+    state.current.networkConfig = {
+      settings: account().network,
+      campus_account: 'SYNTHETIC',
+      credentials: {},
+      eportal_available: false,
+    }
+    const html = render()
+    expect(html).not.toContain('aria-label="连接模式"')
+    expect(html).not.toContain('账号池')
+    expect(html).toContain('aria-label="接入方式"')
+  })
+
+  it('renders clean Swiss eportal pool on primary surface and tucks custom fields into advanced settings', () => {
+    readyNet()
+    state.current.sheet = { type: 'network' }
+    state.current.networkConfig = {
+      settings: account().network,
+      campus_account: '',
+      credentials: {},
+      eportal_available: true,
+      eportal_enabled: true,
+      accounts_text: '18000000001\n18000000002',
+      gateway: 'http://10.1.99.100:801/eportal/portal',
+      mac_override: '',
+    }
+    const html = render()
+    expect(html).toContain('aria-label="连接模式"')
+    expect(html).toContain('>ePortal<')
+    expect(html).toContain('>标准<')
+    expect(html).not.toContain('免密池')
+    expect(html).not.toContain('原版协议')
+    expect(html).toContain('账号池')
+    expect(html).toContain('>2<')
+    expect(html).not.toContain('aria-label="接入方式"')
+    const advanced = html.slice(html.indexOf('<details class="nc-advanced"'))
+    expect(advanced).toContain('认证网关')
+    expect(advanced).toContain('MAC 覆盖')
+    expect(advanced).toContain('心跳间隔')
+  })
+
+  it('shows masked active account on NetworkRail without verbose MAC/engine captions and prompts pool setup on SwissNet', () => {
+    readyNet()
+    state.current.net = {
+      ...state.current.net!,
+      online: true,
+      internet: true,
+      eportalAvailable: true,
+      eportalEnabled: true,
+      hasEportalAccounts: true,
+      connectedAccount: '180****0001',
+      macDisplay: '02:AA:BB:CC:DD:EE',
+      disconnectSupported: true,
+    }
+    const connectedHtml = render()
+    expect(connectedHtml).not.toContain('ePortal 轮询')
+    expect(connectedHtml).toContain('<dt>账号</dt><dd class="num lat">180****0001</dd>')
+    expect(connectedHtml).not.toContain('<dt>MAC</dt>')
+
+    state.current.net = {
+      ...state.current.net!,
+      online: false,
+      internet: false,
+      hasEportalAccounts: false,
+      connectedAccount: '',
+      macDisplay: '',
+    }
+    const emptyHtml = render()
+    expect(emptyHtml).toContain('请先配置账号池')
+    expect(emptyHtml).toContain('前往配置账号池')
+  })
+
+  it('renders original bandwidth aggregation bar states for unsupported, setup-needed, and ready', () => {
+    readyNet()
+    state.current.net!.online = true
+    state.current.net!.internet = true
+    state.current.aggregation = {
+      supported: false, state: 'unsupported', running: false, interface_name: '', fallback_ip: '',
+      socks5_listen: '', http_listen: '', strategy: 'round-robin', system_proxy_enabled: false, elevated: false,
+      uptime_seconds: 0, total_conns: 0, active_conns: 0, bytes_down: 0, bytes_up: 0,
+      down_bytes_per_sec: 0, up_bytes_per_sec: 0, healthy_ips: 0, configured_ips: 0, missing_ips: [], per_ip: [], message: '',
+    }
+    const unsupportedHtml = render()
+    expect(unsupportedHtml).toContain('aria-label="带宽聚合"')
+    expect(unsupportedHtml).toContain('协议服务暂未接入')
+    expect(unsupportedHtml).toContain('>参数</button>')
+
+    state.current.aggregation = {
+      ...state.current.aggregation,
+      supported: true, state: 'unconfigured', configured_ips: 0, healthy_ips: 0,
+    }
+    const unconfiguredHtml = render()
+    expect(unconfiguredHtml).toContain('可一键配置当前网卡')
+    expect(unconfiguredHtml).toContain('>开启</button>')
+
+    state.current.aggregation = {
+      ...state.current.aggregation,
+      supported: true, state: 'stopped', configured_ips: 3, healthy_ips: 3,
+    }
+    const readyHtml = render()
+    expect(readyHtml).toContain('3</span> IP')
+    expect(readyHtml).toContain('轮询')
+    expect(readyHtml).toContain('>开启</button>')
+    expect(readyHtml).toContain('>参数</button>')
   })
 })

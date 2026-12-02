@@ -138,7 +138,13 @@ export function adaptNetwork(dto: NetworkStatusDto, account: string) {
     online: dto.internet_connected, campusConnected: dto.campus_connected,
     intranet: dto.campus_connected, internet: dto.internet_connected,
     account, ip: dto.interface.ipv4 || null, since: null,
-    usedGB: null, devices: [], devicesSupported: false, disconnectSupported: false,
+    usedGB: null, devices: [], devicesSupported: false,
+    disconnectSupported: dto.disconnect_supported ?? false,
+    eportalAvailable: dto.eportal_available ?? false,
+    eportalEnabled: dto.eportal_enabled ?? false,
+    hasEportalAccounts: dto.has_eportal_accounts ?? false,
+    connectedAccount: dto.connected_account || '',
+    macDisplay: dto.mac_display || '',
     message: dto.message, error: dto.operation_error || '', checkedAt: dto.checked_at,
   }
 }

@@ -1,12 +1,18 @@
 namespace Xke.WebHost;
 
+using Xke.Contracts.Network;
 using Xke.Core.Auth.Jw;
 using Xke.Core.Desktop;
 using Xke.Core.Network;
 using Xke.Core.Schedule;
+using Xke.WebHost.Bandwidth;
 
 public sealed class XkeWebHostOptions
 {
+    public BandwidthComponentOptions? BandwidthComponent { get; init; }
+    public IBandwidthComponentClient? BandwidthClient { get; init; }
+    public ICampusEportalExtension? EportalExtension { get; init; }
+
     public ICaptchaRecognizer? CaptchaRecognizer { get; init; }
 
     public Xke.Core.Releases.AppUpdateService? AppUpdates { get; init; }
@@ -26,8 +32,6 @@ public sealed class XkeWebHostOptions
     public IScheduleSnapshotSource? ScheduleSnapshotSource { get; init; }
     public ScheduleApiOptions? ScheduleApiOptions { get; init; }
     public HttpMessageHandler? NetworkHttpMessageHandler { get; init; }
-    public CampusSelfServiceOptions? CampusSelfServiceOptions { get; init; }
-    public Func<ICampusSelfServiceClient>? CampusSelfServiceClientFactory { get; init; }
     public INetworkCommandExecutor? NetworkCommandExecutor { get; init; }
     public IDesktopWindowController? DesktopWindowController { get; init; }
     public IDesktopStartupRegistrar? DesktopStartupRegistrar { get; init; }

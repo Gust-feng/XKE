@@ -317,3 +317,30 @@ public sealed class NetworkAuthRecordDocument
     [JsonPropertyName("attempts")]
     public IReadOnlyList<Dictionary<string, object?>> Attempts { get; init; } = Array.Empty<Dictionary<string, object?>>();
 }
+
+public sealed class StoredEportalPoolDocument
+{
+    [JsonPropertyName("enabled")]
+    public bool Enabled { get; init; } = true;
+
+    [JsonPropertyName("accounts_text")]
+    public string AccountsText { get; init; } = string.Empty;
+
+    [JsonPropertyName("gateway")]
+    public string Gateway { get; init; } = string.Empty;
+
+    [JsonPropertyName("mac_override")]
+    public string MacOverride { get; init; } = string.Empty;
+
+    [JsonPropertyName("last_ok_account")]
+    public string LastOkAccount { get; init; } = string.Empty;
+
+    [JsonPropertyName("last_connected_ip")]
+    public string LastConnectedIp { get; init; } = string.Empty;
+
+    [JsonPropertyName("last_connected_mac")]
+    public string LastConnectedMac { get; init; } = string.Empty;
+
+    [JsonPropertyName("updated_at")]
+    public string UpdatedAt { get; init; } = string.Empty;
+}

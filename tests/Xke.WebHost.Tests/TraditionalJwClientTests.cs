@@ -229,6 +229,7 @@ public sealed class TraditionalJwClientTests
     [InlineData("portal_login")]
     [InlineData("jw_ticket")]
     [InlineData("jw_redirect")]
+    [InlineData("jw_main")]
     [InlineData("jw_schedule_params")]
     public async Task TraditionalJwClient_TimeoutsIncludeSafeStageDiagnostics(string delayStage)
     {
@@ -496,7 +497,10 @@ public sealed class TraditionalJwClientTests
 
             if (uri.Host == "jw.hnsoftedu.com" && uri.AbsolutePath.EndsWith("/xsMainV.jsp", StringComparison.Ordinal))
             {
-                await DelayIfNeededAsync("jw_main", cancellationToken);
+                // The same URL is also visited during the ticket redirect. Only the later
+                // schedule-parameter request carries the homepage Referer and stage jw_main.
+                if (request.Headers.Referrer is not null)
+                    await DelayIfNeededAsync("jw_main", cancellationToken);
                 return Text(HttpStatusCode.OK, "main");
             }
 

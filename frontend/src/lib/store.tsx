@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { api } from '../api'
 import { ApiError } from '../api/http'
-import type { NetworkConfigDto, NetworkSummaryDto } from '../api/dto'
+import type { AggregationStateDto, NetworkConfigDto } from '../api/dto'
 import type { AuthResult, Captcha, NetStatus, Schedule, Settings, Workspace } from '../api/types'
 import { applyTheme } from './themes'
 import { OperationEpoch, saveSemesters, scheduleForTerm, saveWeek } from './schedule-state'
@@ -9,7 +9,8 @@ import { cacheMissingSemesters, loadSemester } from './schedule-loading'
 import { personalTerms } from './schedule-view'
 import { observeScheduleJobs, readScheduleCache } from './schedule-jobs'
 import { now, weekOf } from './time'
-import { StoreContext, type Store, type View, type Sheet } from './store-context'
+import { humanizeAggregationMessage, oneClickStartAggregation } from './aggregation'
+import { StoreContext, type AggregationTab, type Store, type View, type Sheet } from './store-context'
 
 const message = (error: unknown) => error instanceof Error ? error.message : '操作失败，请重试'
 const initialView = (): View => {
@@ -36,9 +37,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [syncing, setSyncing] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
   const [networkConfig, setNetworkConfig] = useState<NetworkConfigDto | null>(null)
-  const [networkSummary, setNetworkSummary] = useState<NetworkSummaryDto | null>(null)
-  const [summaryBusy, setSummaryBusy] = useState(false)
-  const [summaryError, setSummaryError] = useState('')
+  const [aggregation, setAggregation] = useState<AggregationStateDto | null>(null)
+  const [aggHistory, setAggHistory] = useState<number[]>([])
+  const [aggBusy, setAggBusy] = useState(false)
+  const [aggError, setAggError] = useState('')
+  const [aggDialogTab, setAggDialogTab] = useState<AggregationTab | null>(null)
   const [jobs, setJobs] = useState<Store['jobs']>(null)
   const [jobsError, setJobsError] = useState('')
   const [jobGeneration, setJobGeneration] = useState(0)
@@ -58,7 +61,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const jobReadQueue = useRef(Promise.resolve())
   const pendingWeek = useRef<number | null>(null)
   const networkRequest = useRef<number | null>(null)
-  const summaryRequest = useRef<{ epoch: number } | null>(null)
+  const aggRequest = useRef<number | null>(null)
+  const needsAggRefresh = useRef(true)
+  const aggregationRef = useRef(aggregation)
+  useEffect(() => { aggregationRef.current = aggregation }, [aggregation])
   const notify = useCallback((text: string, action?: { label: string; run(): void }, duration = 1800) => {
     setToast({ id: Date.now(), text, action }); clearTimeout(timer.current)
     timer.current = setTimeout(() => setToast(null), duration)
@@ -80,7 +86,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setUser(null); setSettings(null); setSemesters([]); setCurrentTerm(''); setViewedTerm(null); setWeeks([]); setNet(null)
     setNetworkConfig(null); setJobs(null); setJobsError(''); appliedJobRun.current = null; jobObserver.current?.stop(); setCaptcha(null); setAuthOpen(false); setAuthError(''); openSheet(null)
     setAuthBusy(false); setSyncing(false); setRefreshing(false); setNetBusy(false); setNetError(''); setScheduleError('')
-    setNetworkSummary(null); setSummaryBusy(false); setSummaryError('')
+    setAggregation(null); setAggHistory([]); setAggBusy(false); setAggError(''); setAggDialogTab(null)
+    aggRequest.current = null; needsAggRefresh.current = true
     pendingWeek.current = null; clearTimeout(timer.current); setToast(null); setPhase('anonymous')
   }, [])
   const handleError = useCallback(async (error: unknown, presentation: 'toast' | 'inline' = 'toast') => {
@@ -95,42 +102,78 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       }
     }
   }, [clearWorkspace, notify])
-  const loadNetworkSummary = useCallback(async () => {
-    if (!workspaceAccount.current) return
+  const acceptAggregation = useCallback((next: AggregationStateDto) => {
+    setAggregation(next)
+    setAggHistory((prev) => (!next.running ? [] : [...prev, next.down_bytes_per_sec].slice(-120)))
+  }, [])
+  const loadAggregation = useCallback(async () => {
+    if (!workspaceAccount.current || !api.getAggregationState) return
     const ticket = epoch.current.current()
-    if (summaryRequest.current?.epoch === ticket) return
-    const request = { epoch: ticket }
-    summaryRequest.current = request
-    const valid = () => epoch.current.matches(ticket) && summaryRequest.current === request
-    setSummaryBusy(true); setSummaryError('')
+    if (aggRequest.current === ticket) return
+    aggRequest.current = ticket
+    setAggError('')
     try {
-      const result = await api.getNetworkSummary()
-      if (valid()) { setNetworkSummary(result); setSummaryError(result.message) }
+      const next = await api.getAggregationState()
+      if (epoch.current.matches(ticket)) acceptAggregation(next)
     } catch (error) {
-      if (valid()) { setSummaryError(message(error)); await handleError(error, 'inline') }
-    } finally {
-      if (summaryRequest.current === request) {
-        summaryRequest.current = null
-        if (epoch.current.matches(ticket)) setSummaryBusy(false)
+      if (epoch.current.matches(ticket)) {
+        setAggError(humanizeAggregationMessage(message(error)))
+        await handleError(error, 'inline')
       }
+    } finally {
+      if (aggRequest.current === ticket) aggRequest.current = null
     }
-  }, [handleError])
+  }, [handleError, acceptAggregation])
+  const toggleAggregation = useCallback(async () => {
+    if (!authenticated || !net?.online || aggBusy || !api.startAggregation || !api.stopAggregation) return
+    const ticket = epoch.current.current()
+    setAggBusy(true); setAggError('')
+    try {
+      const next = aggregationRef.current?.running
+        ? await api.stopAggregation()
+        : (await oneClickStartAggregation({ api, preferredIp: net.ip })).state
+      if (epoch.current.matches(ticket)) {
+        acceptAggregation(next)
+        notify(next.running ? '带宽聚合已开启' : '带宽聚合已停止')
+      }
+    } catch (error) {
+      if (epoch.current.matches(ticket)) {
+        setAggError(humanizeAggregationMessage(message(error)))
+        await handleError(error, 'inline')
+        void loadAggregation()
+      }
+    } finally {
+      if (epoch.current.matches(ticket)) setAggBusy(false)
+    }
+  }, [authenticated, net, aggBusy, handleError, notify, acceptAggregation, loadAggregation])
+  const openAggregation = useCallback((tab?: AggregationTab) => {
+    setAggDialogTab(tab ?? (aggregationRef.current?.running ? 'monitor' : 'config'))
+  }, [])
+  const closeAggregation = useCallback(() => {
+    setAggDialogTab(null)
+  }, [])
   const setView = useCallback((next: View) => {
     const changed = visibleView.current !== next
     visibleView.current = next
     setViewState(next)
     if (changed && next === 'net') {
-      // Entry refreshes the summary; its first status probe only establishes the new baseline.
       knownOnline.current = undefined
-      void loadNetworkSummary()
+      needsAggRefresh.current = true
     }
-  }, [loadNetworkSummary])
+  }, [])
   const acceptNetworkStatus = useCallback((result: NetStatus) => {
     const changed = knownOnline.current !== undefined && knownOnline.current !== result.online
     knownOnline.current = result.online
     setNet(result)
-    if (changed && visibleView.current === 'net') void loadNetworkSummary()
-  }, [loadNetworkSummary])
+    if (!result.online) {
+      setAggDialogTab(null)
+      setAggHistory([])
+      setAggregation((old) => old && old.running ? { ...old, running: false, state: old.configured_ips ? 'stopped' : 'unconfigured', down_bytes_per_sec: 0, up_bytes_per_sec: 0, active_conns: 0 } : old)
+    } else if (visibleView.current === 'net' && (changed || needsAggRefresh.current || aggregationRef.current === null)) {
+      needsAggRefresh.current = false
+      void loadAggregation()
+    }
+  }, [loadAggregation])
   const acceptWorkspace = useCallback((workspace: Workspace) => {
     const ticket = epoch.current.next(); selection.current.next()
     setJobGeneration(ticket)
@@ -150,7 +193,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setSelectedWeek(workspace.schedule?.viewedWeek || workspace.schedule?.currentWeek || 1)
     setScheduleError(''); setCaptcha(null); setAuthOpen(false); setAuthError(''); setAuthBusy(false); setSyncing(false); setRefreshing(false); setNetBusy(false); setPhase('ready'); openSheet(null)
     setNet(null); setNetError(''); setNetworkConfig(null); setJobs(null); setJobsError(''); appliedJobRun.current = null; jobObserver.current?.stop()
-    setNetworkSummary((old) => sameAccount ? old : null); setSummaryBusy(false); setSummaryError('')
+    setAggregation((old) => sameAccount ? old : null); setAggHistory((old) => sameAccount ? old : []); setAggBusy(false); setAggError(''); setAggDialogTab(null)
+    aggRequest.current = null; needsAggRefresh.current = true
     if (!api.preview) {
       // Account cache restoration survives navigation; only logout/re-authentication invalidates it.
       const valid = () => epoch.current.matches(ticket)
@@ -178,8 +222,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         if (error instanceof ApiError && error.status === 401) await handleError(error, 'inline')
       })
     }
-    if (visibleView.current === 'net') void loadNetworkSummary()
-  }, [handleError, notify, loadNetworkSummary])
+  }, [handleError, notify])
   useEffect(() => {
     let active = true
     const ticket = epoch.current.current()
@@ -225,6 +268,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     clearWorkspace()
     try { await pending } catch (error) { notify(message(error)) }
   }, [clearWorkspace, notify])
+  const reconcileRefreshJobs = useCallback(async (isCurrent: () => boolean) => {
+    if (api.preview || !isCurrent()) return
+    try {
+      const result = await api.getJobs()
+      if (isCurrent()) { setJobs(result); setJobsError('') }
+    } catch (error) {
+      // The timetable was saved successfully. A failed status GET is not another sync failure,
+      // and must not leave the old background error looking like the result of this refresh.
+      if (isCurrent()) { setJobs(null); setJobsError(message(error)); await handleError(error, 'inline') }
+    }
+  }, [handleError])
   const submitCaptcha = useCallback(async (code: string) => {
     if (!captcha || authBusy) return
     if (Date.now() >= captcha.expiresAt) { setAuthError('验证码已过期'); return }
@@ -238,7 +292,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         else setCaptcha(result)
       } else {
         if (pendingWeek.current != null && result.viewedWeek !== pendingWeek.current) throw new Error('返回课表与所选周不一致')
-        setWeeks((old) => saveWeek(old, result)); setCaptcha(null); setAuthOpen(false); notify('课表已更新')
+        setWeeks((old) => saveWeek(old, result))
+        await reconcileRefreshJobs(() => epoch.current.matches(ticket))
+        if (!epoch.current.matches(ticket)) return
+        setCaptcha(null); setAuthOpen(false); notify('课表已更新')
       }
     } catch (error) {
       if (!epoch.current.matches(ticket)) return
@@ -246,7 +303,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (captcha.purpose !== 'schedule' || !(error instanceof ApiError) || error.status !== 400) setCaptcha(null)
       await handleError(error, 'inline')
     } finally { if (epoch.current.matches(ticket)) setAuthBusy(false) }
-  }, [captcha, authBusy, acceptWorkspace, handleError, notify])
+  }, [captcha, authBusy, acceptWorkspace, handleError, notify, reconcileRefreshJobs])
   const loadWeek = useCallback(async function loadWeek(week: number, force = false) {
     if (!authenticated) return
     if (api.preview) {
@@ -282,11 +339,21 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         setWeeks((old) => saveWeek(old, result))
         if (force) {
           let full = result
-          await loadSemester(api, { term, context: result, connected, fetchMissing: true, refresh: true, isCurrent: accountIsCurrent,
-            accept: (semester) => { full = semester; setSemesters((old) => saveSemesters(old, semester)) } })
+          try {
+            await loadSemester(api, { term, context: result, connected, fetchMissing: true, refresh: true, isCurrent: accountIsCurrent,
+              accept: (semester) => { full = semester; setSemesters((old) => saveSemesters(old, semester)) } })
+          } catch (error) {
+            await reconcileRefreshJobs(valid)
+            if (valid()) {
+              notify('单周课表已更新，学期课表暂未更新', { label: '重试', run: () => void loadWeek(week, force) }, 6000)
+              await handleError(error, 'inline')
+            }
+            return
+          }
           if (!accountIsCurrent()) return
           const terms = personalTerms(full, user?.student.enrollment_date || '', activeTerm)
             .map((item) => item.value).filter((id) => id !== full.term.id)
+          await reconcileRefreshJobs(valid)
           if (valid()) notify('课表已更新')
           void cacheMissingSemesters(api, terms, {
             isCurrent: accountIsCurrent, accept: (semester) => setSemesters((old) => saveSemesters(old, semester)),
@@ -305,7 +372,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         await handleError(error, 'inline')
       }
     } finally { if (valid()) { setSyncing(false); setRefreshing(false) } }
-  }, [authenticated, term, connected, handleError, notify, schedule, user, activeTerm])
+  }, [authenticated, term, connected, handleError, notify, schedule, user, activeTerm, reconcileRefreshJobs])
   const selectWeek = useCallback((week: number) => loadWeek(week), [loadWeek])
   const sync = useCallback(async () => {
     if (!authenticated) { setView('settings'); return }
@@ -318,11 +385,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         const result = await api.syncSchedule()
         if (!epoch.current.matches(ticket)) return
         if ('kind' in result) { setCaptcha(result); setAuthOpen(true) }
-        else { setWeeks([result]); setSelectedWeek(result.viewedWeek || 1) }
+        else {
+          setWeeks([result]); setSelectedWeek(result.viewedWeek || 1)
+          await reconcileRefreshJobs(() => epoch.current.matches(ticket))
+        }
       } catch (error) { if (epoch.current.matches(ticket)) { setScheduleError(message(error)); await handleError(error) } }
       finally { if (epoch.current.matches(ticket)) { setSyncing(false); setRefreshing(false) } }
     }
-  }, [authenticated, syncing, captcha, schedule, selectedWeek, loadWeek, handleError, setView])
+  }, [authenticated, syncing, captcha, schedule, selectedWeek, loadWeek, handleError, setView, reconcileRefreshJobs])
   const selectTerm = useCallback(async function selectTerm(id: string): Promise<void> {
     if (!authenticated || id === term) return
     const authTicket = epoch.current.current(); const ticket = selection.current.next()
@@ -424,14 +494,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const actual = await api.getSettings()
       if (!epoch.current.matches(ticket)) return false
       setSettings(actual)
-      if (patch.campus_account !== undefined || patch.campus_password !== undefined) {
-        summaryRequest.current = null
-        setNetworkSummary(null); setSummaryError('')
-        void loadNetworkSummary()
+      if (
+        patch.eportal_enabled !== undefined ||
+        patch.accounts_text !== undefined ||
+        patch.gateway !== undefined ||
+        patch.mac_override !== undefined
+      ) {
+        void refreshNet()
       }
       notify('校园网配置已保存'); return true
     } catch (error) { if (epoch.current.matches(ticket)) await handleError(error); return false }
-  }, [authenticated, handleError, notify, loadNetworkSummary])
+  }, [authenticated, handleError, notify, refreshNet])
   const readInBackground = useCallback(<T,>(signal: AbortSignal, read: () => Promise<T>): Promise<T> => {
     // HttpClient owns its timeout. Drain in-flight reads before a replacement observer starts;
     // cancelled queued work never issues another request or revives a previous workspace.
@@ -483,11 +556,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     document.addEventListener('visibilitychange', refreshVisible)
     return () => { clearInterval(interval); document.removeEventListener('visibilitychange', refreshVisible) }
   }, [phase, view, refreshNet])
+  useEffect(() => {
+    if (phase !== 'ready' || view !== 'net' || !net?.online || !aggregation?.running || aggDialogTab !== null) return
+    const tick = () => { if (!document.hidden) void loadAggregation() }
+    const interval = setInterval(tick, 2_000)
+    document.addEventListener('visibilitychange', tick)
+    return () => { clearInterval(interval); document.removeEventListener('visibilitychange', tick) }
+  }, [phase, view, net?.online, aggregation?.running, aggDialogTab, loadAggregation])
   const weekLoaded = api.preview || schedule?.scope === 'week'
   const value: Store = {
     preview: api.preview, phase, user, authOpen, authBusy, authError, captcha, schedule, semesterSchedule, currentSchedule, browsing, settings, net,
     netBusy, netError, syncing, refreshing, scheduleError, selectedWeek, weekLoaded, jobs, jobsError, networkConfig,
-    networkSummary, summaryBusy, summaryError, loadNetworkSummary,
+    aggregation, aggHistory, aggBusy, aggError, aggDialogTab, loadAggregation, toggleAggregation, openAggregation, closeAggregation, setAggregationState: acceptAggregation,
     view, sheet, toast, setView, openSheet, notify, login, connect, submitCaptcha, openAuth, cancelAuth, logout,
     sync, selectWeek, selectTerm, refreshNet, toggleNet, kick, updateSettings, updateNickname, loadNetworkConfig, saveNetworkConfig, refreshJobs,
   }

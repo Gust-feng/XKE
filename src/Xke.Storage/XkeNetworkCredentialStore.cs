@@ -62,6 +62,36 @@ public sealed class XkeNetworkCredentialStore
             $"{NormalizeProvider(provider)}.json.dpapi");
     }
 
+    public StoredEportalPoolDocument? LoadEportalPool()
+    {
+        var path = GetEportalPoolPath();
+        lock (GetFileGate(path)) return _protectedJson.Read<StoredEportalPoolDocument>(path);
+    }
+
+    public string SaveEportalPool(StoredEportalPoolDocument document)
+    {
+        var path = GetEportalPoolPath();
+        lock (GetFileGate(path)) AtomicFile.Write(path, temporary => _protectedJson.Write(temporary, document));
+        return _root.RelativePath(path);
+    }
+
+    public string GetEportalPoolRevision()
+    {
+        var path = GetEportalPoolPath();
+        lock (GetFileGate(path))
+        {
+            try
+            {
+                using var file = File.OpenRead(path);
+                return Convert.ToHexString(SHA256.HashData(file));
+            }
+            catch (FileNotFoundException) { return string.Empty; }
+            catch (DirectoryNotFoundException) { return string.Empty; }
+        }
+    }
+
+    public string GetEportalPoolPath() => Path.Combine(_studentStore.NetworkInfoDirectory, "eportal_pool.json.dpapi");
+
     // Student-store helpers are short-lived; independent instances must share the same file gate.
     private static object GetFileGate(string path)
         => FileGates[(int)((uint)StringComparer.OrdinalIgnoreCase.GetHashCode(path) % (uint)FileGates.Length)];

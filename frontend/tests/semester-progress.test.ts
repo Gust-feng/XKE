@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { adaptSemester, adaptWeek } from '../src/api/adapters'
 import type { Schedule } from '../src/api/types'
 import { combineSchedule } from '../src/lib/schedule-state'
-import { semesterProgress } from '../src/lib/semester-progress'
+import { semesterCellDetails, semesterProgress } from '../src/lib/semester-progress'
 import { row, semester, week } from './fixtures'
 
 vi.hoisted(() => { vi.stubGlobal('__XKE_PREVIEW__', false) })
@@ -57,5 +57,11 @@ describe('scheduled semester progress', () => {
       courses: [{ id: 'demo', name: '合成课程', room: '', teacher: '', kind: 'unknown', weekday: 0, start: '09:00', end: '12:00', periods: '1–3、5', weeks: [[1, 1]] }] }
     expect(semesterProgress(model, at('2026-09-07T12:00:00'))!.done).toBe(4)
     expect(semesterProgress({ ...model, courses: [] }, new Date())).toEqual({ cells: [], done: 0 })
+  })
+  it('returns per-cell lesson metadata aligned with progress cells', () => {
+    const details = semesterCellDetails(base(), at('2026-09-07T12:00:00'))!
+    expect(details).toHaveLength(15)
+    expect(details[0]).toMatchObject({ week: 1, weekday: 0, state: 'past' })
+    expect(details[3]).toMatchObject({ week: 3, weekday: 0, state: 'now' })
   })
 })

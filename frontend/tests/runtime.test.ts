@@ -4,17 +4,6 @@ import { RuntimeApi } from '../src/api/runtime'
 import { account, auth, captcha, response, semester, week } from './fixtures'
 
 describe('HTTP runtime', () => {
-  it('reads account metadata through its independent authenticated GET route', async () => {
-    const summary = { configured: true, available: true, cached: false, updated_at: null, message: '',
-      account_status: '正常', plan_name: '合成套餐', billing_method: '包月', period_start: '2026-10-01', period_end: '2026-10-31' }
-    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(response(summary))
-    const http = new HttpClient('', fetcher)
-    http.setSession('synthetic-memory-session')
-    const api = new RuntimeApi(http)
-    expect(await api.getNetworkSummary()).toEqual(summary)
-    expect(fetcher).toHaveBeenCalledOnce()
-    expect(fetcher.mock.calls[0]).toMatchObject(['/api/network/summary', { method: 'GET', headers: { 'X-XKE-Session': 'synthetic-memory-session' } }])
-  })
   it('binds the default browser transport to the global object', async () => {
     const fetcher = vi.fn<typeof fetch>(function (this: unknown) {
       expect(this).toBe(globalThis)
@@ -224,8 +213,24 @@ describe('HTTP runtime', () => {
     expect((await api.getSemester()).scope).toBe('semester')
     expect(fetcher.mock.calls[0][1]?.method).toBe('GET')
     await expect(api.kickDevice()).rejects.toMatchObject({ status: 501 })
-    await expect(api.netLogout()).rejects.toMatchObject({ status: 501 })
     expect(fetcher).toHaveBeenCalledTimes(1)
+  })
+  it('submits campus disconnect through POST /api/network/disconnect', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(response({
+      checked_at: '2026-10-15T04:00:00Z',
+      campus_connected: true,
+      internet_connected: false,
+      interface: { ipv4: '10.10.2.8' },
+      portal: {},
+      settings: account().network,
+      message: '已断开校园网',
+    }))
+    const api = new RuntimeApi(new HttpClient('', fetcher))
+    const status = await api.netLogout()
+    expect(fetcher).toHaveBeenCalledTimes(1)
+    expect(fetcher.mock.calls[0][0]).toBe('/api/network/disconnect')
+    expect(fetcher.mock.calls[0][1]?.method).toBe('POST')
+    expect(status.online).toBe(false)
   })
   it('reads a local semester using the in-memory session, explicit week context and actual capture time', async () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(response(auth()))

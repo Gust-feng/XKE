@@ -32,6 +32,8 @@ public sealed class ScheduleService : IScheduleRefresh, IDisposable
         _captchaSolver = captchaSolver;
     }
 
+    public ScheduleRefreshFeedback RefreshFeedback { get; } = new();
+
     public async Task<(string Message, SemesterScheduleData Payload)> FetchSemesterAsync(string sessionId, string academicTerm,
         CancellationToken cancellationToken = default)
     {
@@ -52,6 +54,7 @@ public sealed class ScheduleService : IScheduleRefresh, IDisposable
             var payload = ScheduleDataMapper.FromSemester(result, context.Profile);
             cancellationToken.ThrowIfCancellationRequested();
             payload = context.ScheduleStore.SaveSemesterSchedule(payload);
+            RefreshFeedback.Succeeded(context.SessionId, payload.Term.AcademicTerm);
             return ("学期课表获取成功", payload);
         }
         finally { _refreshGate.Release(); }
@@ -68,16 +71,34 @@ public sealed class ScheduleService : IScheduleRefresh, IDisposable
     public async Task RefreshInBackgroundAsync(string sessionId, CancellationToken cancellationToken)
     {
         await _refreshGate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try { await RefreshBackgroundCoreAsync(sessionId, cancellationToken).ConfigureAwait(false); }
+        try
+        {
+            var context = LoadContext(sessionId);
+            var settings = context.StudentStore.LoadPreferences()?.Schedule ?? new ScheduleSettingsDocument();
+            var cached = string.IsNullOrWhiteSpace(settings.AcademicTerm)
+                ? context.ScheduleStore.LoadScheduleForDate(null, ["jw_schedule"])
+                    ?? context.ScheduleStore.LoadLatestTermSourceSchedule(["jw_schedule"])
+                : null;
+            var term = string.IsNullOrWhiteSpace(settings.AcademicTerm)
+                ? AcademicTerm(cached) : settings.AcademicTerm;
+            try { await RefreshBackgroundCoreAsync(context, settings, cancellationToken).ConfigureAwait(false); }
+            catch (Exception ex) when (!(ex is OperationCanceledException && cancellationToken.IsCancellationRequested)
+                && ex is not ScheduleException { StatusCode: 409 })
+            {
+                // Publish before releasing the gate. A following manual success can recover this
+                // failure even when the scheduler's catch continuation has not run yet.
+                RefreshFeedback.Failed(context.SessionId, term);
+                throw;
+            }
+        }
         finally { _refreshGate.Release(); }
     }
 
     public void Dispose() => _refreshGate.Dispose();
 
-    private async Task RefreshBackgroundCoreAsync(string sessionId, CancellationToken cancellationToken)
+    private async Task RefreshBackgroundCoreAsync(ScheduleContext context, ScheduleSettingsDocument settings, CancellationToken cancellationToken)
     {
-        var context = LoadContext(sessionId);
-        var settings = context.StudentStore.LoadPreferences()?.Schedule ?? new ScheduleSettingsDocument();
+        var sessionId = context.SessionId;
         var revision = ScheduleRefreshScheduler.ConfigurationKey(sessionId, settings);
         void Validate()
         {
@@ -226,46 +247,51 @@ public sealed class ScheduleService : IScheduleRefresh, IDisposable
             throw new ScheduleException(400, "验证码提交参数不能为空");
         }
 
-        var context = LoadContext(sessionId);
-        return await _captchaChallengeStore.UseAsync(
-            request.ChallengeId,
-            context.SessionId,
-            async (challenge, token) =>
-            {
-                var solved = await _captchaSolver.ResolveAsync(
-                    new JwCaptchaSolveContext(
-                        challenge.ChallengeId,
-                        challenge.CaptchaImage,
-                        request.CaptchaCode),
-                    token).ConfigureAwait(false);
-                if (!solved.HasCode)
+        await _refreshGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var context = LoadContext(sessionId);
+            return await _captchaChallengeStore.UseAsync(
+                request.ChallengeId,
+                context.SessionId,
+                async (challenge, token) =>
                 {
-                    throw new ScheduleException(400, solved.FailureReason);
-                }
+                    var solved = await _captchaSolver.ResolveAsync(
+                        new JwCaptchaSolveContext(
+                            challenge.ChallengeId,
+                            challenge.CaptchaImage,
+                            request.CaptchaCode),
+                        token).ConfigureAwait(false);
+                    if (!solved.HasCode)
+                    {
+                        throw new ScheduleException(400, solved.FailureReason);
+                    }
 
-                if (challenge.ContinueAsync is null)
-                {
-                    throw new ScheduleException(409, "教务登录上下文已失效，请重新刷新课表");
-                }
+                    if (challenge.ContinueAsync is null)
+                    {
+                        throw new ScheduleException(409, "教务登录上下文已失效，请重新刷新课表");
+                    }
 
-                try
-                {
-                    var result = await challenge.ContinueAsync(solved.Code, token).ConfigureAwait(false);
-                    var payload = SaveLivePayload(context, result, challenge.Request, fallbackReason: string.Empty);
-                    return ("Cookie 课表获取成功", payload);
-                }
-                catch (JwLoginException ex) when (ex.Kind == JwLoginFailureKind.CaptchaRejected)
-                {
-                    // The old native context has been consumed. Return a fresh
-                    // manual challenge instead of retaining a disposed callback.
-                    return await FetchCookieCoreAsync(sessionId, challenge.Request, token).ConfigureAwait(false);
-                }
-                catch (JwScheduleException ex)
-                {
-                    throw new ScheduleException(ex.StatusCode, ex.Message);
-                }
-            },
-            cancellationToken).ConfigureAwait(false);
+                    try
+                    {
+                        var result = await challenge.ContinueAsync(solved.Code, token).ConfigureAwait(false);
+                        var payload = SaveLivePayload(context, result, challenge.Request, fallbackReason: string.Empty);
+                        return ("Cookie 课表获取成功", payload);
+                    }
+                    catch (JwLoginException ex) when (ex.Kind == JwLoginFailureKind.CaptchaRejected)
+                    {
+                        // The old native context has been consumed. Return a fresh
+                        // manual challenge instead of retaining a disposed callback.
+                        return await FetchCookieCoreAsync(sessionId, challenge.Request, token).ConfigureAwait(false);
+                    }
+                    catch (JwScheduleException ex)
+                    {
+                        throw new ScheduleException(ex.StatusCode, ex.Message);
+                    }
+                },
+                cancellationToken).ConfigureAwait(false);
+        }
+        finally { _refreshGate.Release(); }
     }
 
     private static Dictionary<string, object?> BuildCaptchaPayload(JwCaptchaChallenge challenge)
@@ -297,7 +323,9 @@ public sealed class ScheduleService : IScheduleRefresh, IDisposable
             if (existing is not null && DateTimeOffset.TryParse(existing.GetValueOrDefault("updated_at")?.ToString(), out var existingDate)
                 && existingDate > incomingDate && SameTerm(existing, result.RawPayload))
             {
-                return NormalizeSchedulePayload(existing, context, true, "local_cache", "jw_schedule", "教务系统课表", "jw", string.Empty, request);
+                var preserved = NormalizeSchedulePayload(existing, context, true, "local_cache", "jw_schedule", "教务系统课表", "jw", string.Empty, request);
+                RefreshFeedback.Succeeded(context.SessionId, AcademicTerm(preserved));
+                return preserved;
             }
         }
         var payload = ScheduleDataMapper.FromWeek(result, context.Profile, request, fallbackReason);
@@ -308,8 +336,12 @@ public sealed class ScheduleService : IScheduleRefresh, IDisposable
             result.RawPayload,
             payload.GetValueOrDefault("source_key")?.ToString() ?? result.SourceKey,
             payload.GetValueOrDefault("week_label")?.ToString() ?? result.WeekLabel);
+        RefreshFeedback.Succeeded(context.SessionId, AcademicTerm(payload));
         return payload;
     }
+
+    private static string AcademicTerm(Dictionary<string, object?>? payload)
+        => (payload?.GetValueOrDefault("term") as Dictionary<string, object?>)?.GetValueOrDefault("academic_term")?.ToString() ?? string.Empty;
 
     private static bool SameTerm(Dictionary<string, object?> existing, Dictionary<string, object?> incoming)
     {

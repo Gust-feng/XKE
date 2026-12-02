@@ -72,6 +72,8 @@ public partial class App : System.Windows.Application
         _webHostService = new XkeWebHostService(new XkeWebHostOptions
         {
             HostMode = "desktop-webview",
+            EportalExtension = EportalDeployment.TryLoad(AppContext.BaseDirectory),
+            BandwidthComponent = BandwidthDeployment.Resolve(AppContext.BaseDirectory, _dataRoot.RootPath),
             CaptchaRecognizer = new Xke.DesktopHost.Captcha.DesktopCaptchaRecognizer(),
             AppUpdates = _appUpdates,
             RuntimeChannel = "dotnet8-desktop",

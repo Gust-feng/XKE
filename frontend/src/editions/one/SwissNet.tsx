@@ -1,9 +1,12 @@
 import { useEffect, useState, type CSSProperties } from 'react'
-import { motion, useReducedMotion } from 'motion/react'
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { useStore } from '../../lib/store-context'
+import { aggregationStatusLabel, strategyLabel } from '../../lib/aggregation'
 import { Ticker } from './parts'
 import { DETENT } from './presentation'
 import { NetField } from './NetField'
+import { OneAggStage } from './OneAggStage'
+import './aggregation.css'
 
 const d = (i: number) => ({ '--i': i }) as CSSProperties
 const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
@@ -28,17 +31,21 @@ function useScramble(active: boolean, length: number) {
  * 不用空的“内网/外网”卡片把同一个状态重复展示两遍。
  */
 export function SwissNet() {
-  const { net, netBusy, netError, toggleNet, user } = useStore()
+  const { net, netBusy, netError, toggleNet, user, openSheet, aggregation, aggHistory, aggBusy, aggError, aggDialogTab, toggleAggregation, openAggregation } = useStore()
   const online = !!net?.online
   const reduce = useReducedMotion()
   const position = netBusy ? '25%' : online ? '50%' : '0%'
   const intranet = net?.intranet ?? net?.campusConnected ?? true
   const internet = net?.internet ?? online
+  const needsPoolSetup = !!net?.eportalEnabled && !online && net.hasEportalAccounts === false
   const status = netBusy ? online ? '正在断开校园网' : '正在连接校园网' : !net ? netError ? '网络状态读取失败' : '正在读取网络状态' : online ? '校园网已连接' : '校园网未连接'
   const word = net ? online ? 'ONLINE' : 'OFFLINE' : netError ? 'UNKNOWN' : 'CHECKING'
   const scramble = useScramble(netBusy && !reduce, online ? 7 : 6)
   const busyWord = reduce ? 'WAITING' : scramble || 'WAITING'
-  const hint = !net ? netError ? '状态未知' : '读取中' : !intranet ? '连不上校园网' : !internet ? '需要认证' : ''
+  const hint = !net ? netError ? '状态未知' : '读取中' : !intranet ? '连不上校园网' : !internet ? (needsPoolSetup ? '请先配置账号池' : '需要认证') : ''
+  const aggRunning = !!aggregation?.running
+  const aggUnsupported = aggregation?.supported === false
+  const aggStageActive = online && aggRunning && !!aggregation
 
   return (
     <div className={`sw-net sw-grid one-net ${online ? 'is-on' : 'is-off'}${!net ? ' is-unknown' : ''}${netBusy ? ' is-busy' : ''}`} aria-busy={netBusy}>
@@ -59,8 +66,78 @@ export function SwissNet() {
         </motion.span>
       </button>
 
-      <div className="one-field-wrap sw-in" style={d(4)}>
-        <NetField mode={netBusy ? 'busy' : online ? 'on' : 'off'} />
+      {online && (
+        <section
+          className={`one-agg-bar sw-in${aggRunning ? ' is-running' : ''}${aggUnsupported ? ' is-unsupported' : ''}`}
+          style={d(1)}
+          aria-label="带宽聚合"
+        >
+          <div className="one-agg-meta">
+            <span className="one-k">
+              <i className="one-agg-mark" aria-hidden="true" />
+              带宽聚合
+            </span>
+            <p className="one-agg-sub">
+              {aggRunning && aggregation ? (
+                <>
+                  <span className="num lat">{aggregation.healthy_ips}/{aggregation.configured_ips} IP</span>
+                  <span className="one-agg-sep" aria-hidden="true">·</span>
+                  <span>{strategyLabel(aggregation.strategy)}</span>
+                  <span className="one-agg-sep" aria-hidden="true">·</span>
+                  <span>{aggregation.system_proxy_enabled ? '系统代理' : '本地端口'}</span>
+                </>
+              ) : aggUnsupported ? (
+                <span>{aggregation?.message || '协议服务暂未接入'}</span>
+              ) : aggError ? (
+                <span className="one-agg-err">{aggError}</span>
+              ) : !aggregation ? (
+                <span>读取状态中</span>
+              ) : aggregation.configured_ips === 0 ? (
+                <span>可一键配置当前网卡</span>
+              ) : aggregation.missing_ips.length > 0 ? (
+                <span className="one-agg-warn">{aggregationStatusLabel(aggregation)}</span>
+              ) : (
+                <span>已就绪 · <span className="num lat">{aggregation.configured_ips}</span> IP · {strategyLabel(aggregation.strategy)}</span>
+              )}
+            </p>
+          </div>
+          <div className="one-agg-actions">
+            {!aggUnsupported && (
+              <button
+                type="button"
+                className={`one-agg-btn${aggRunning ? ' is-active' : ''}`}
+                disabled={netBusy || !!aggBusy || !aggregation}
+                onClick={() => void toggleAggregation?.()}
+              >
+                {aggBusy ? '处理中' : aggRunning ? '停止' : '开启'}
+              </button>
+            )}
+            <button
+              type="button"
+              className="one-agg-detail"
+              data-agg-trigger=""
+              aria-haspopup="dialog"
+              aria-expanded={aggDialogTab != null}
+              onClick={() => openAggregation?.(aggRunning ? 'monitor' : 'config')}
+            >
+              {aggRunning ? '监控' : '参数'}
+            </button>
+          </div>
+        </section>
+      )}
+
+      <div className={`one-field-wrap sw-in${aggStageActive ? ' is-agg-stage' : ''}`} style={d(4)}>
+        <NetField mode={netBusy ? 'busy' : online ? 'on' : 'off'} hideClock={aggStageActive} />
+        <AnimatePresence initial={false}>
+          {aggStageActive && aggregation && (
+            <OneAggStage
+              key="agg-stage"
+              state={aggregation}
+              history={aggHistory ?? []}
+              onOpen={(tab) => openAggregation?.(tab)}
+            />
+          )}
+        </AnimatePresence>
       </div>
 
       <div className="one-status-note sw-in" style={d(5)}>
@@ -74,7 +151,12 @@ export function SwissNet() {
           : <Ticker key={word} text={word} step={28} />}
       </div>
 
-      {netError && <div className="runtime-net-actions"><span className="runtime-error" role="alert">{netError}</span></div>}
+      {!netBusy && (netError || needsPoolSetup) && (
+        <div className="runtime-net-actions">
+          {netError && <span className="runtime-error" role="alert">{netError}</span>}
+          {needsPoolSetup && <button type="button" className="one-net-jump" onClick={() => openSheet({ type: 'network' })}>前往配置账号池</button>}
+        </div>
+      )}
 
       {/* 大号状态字作为视觉表达，中文状态通过独立区域播报。 */}
       <div className="sr-only" role="status" aria-live="polite"><span>{status}</span><span>内网{net ? intranet ? '已连接' : '未连接' : '状态未知'}</span><span>外网{net ? internet ? '已连接' : '未连接' : '状态未知'}</span></div>

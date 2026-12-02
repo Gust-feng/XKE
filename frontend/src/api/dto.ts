@@ -56,16 +56,14 @@ export interface NetworkStatusDto {
   checked_at: string; campus_connected: boolean; internet_connected: boolean
   interface: { ipv4?: string }; portal: { online_user?: string; login_time?: string }
   settings: NetworkSettingsDto; message: string; operation_error?: string
-}
-/** Whitelisted self-service facts, independent of portal reachability and credentials. */
-export interface NetworkSummaryDto {
-  configured: boolean; available: boolean; cached: boolean; updated_at: string | null; message: string
-  account_status: string | null; plan_name: string | null; billing_method: string | null
-  period_start: string | null; period_end: string | null
+  eportal_available?: boolean; eportal_enabled?: boolean; has_eportal_accounts?: boolean
+  connected_account?: string; mac_display?: string; disconnect_supported?: boolean
 }
 export interface NetworkConfigDto {
   settings: NetworkSettingsDto; campus_account: string
   credentials: Record<string, { account: string; password: string }>
+  eportal_available?: boolean; eportal_enabled?: boolean
+  accounts_text?: string; gateway?: string; mac_override?: string; last_ok_account?: string
 }
 export interface ConfigDto { prelogin_mode: string; development: { host_mode: string } }
 export interface JobStateDto {
@@ -84,4 +82,128 @@ export interface CaptchaRecognitionDto {
   supported: boolean; trusted: boolean; enabled: boolean
   state: 'idle' | 'disabled' | 'unavailable' | 'recognizing' | 'manual_required'
   attempt: number; message: string
+}
+
+export type AggregationStrategy = 'round-robin' | 'least-conn' | 'weighted' | 'random'
+export type AggregationDnsMode = 'doh' | 'udp' | 'system'
+export type AggregationBindMode = 'auto' | 'off' | (string & {})
+export type AggregationStatusKind = 'unsupported' | 'unconfigured' | 'ips_missing' | 'stopped' | 'starting' | 'running' | 'stopping' | 'error'
+
+export interface AggregationPoolDto {
+  prefix: string
+  start: number
+  count: number
+}
+
+export interface AggregationConfigDto {
+  interface_name: string
+  bind_interface: AggregationBindMode
+  local_ips: string[]
+  pool: AggregationPoolDto
+  strategy: AggregationStrategy
+  weights: Record<string, number>
+  max_conns_per_ip: number
+  socks5_listen: string
+  http_listen: string
+  system_proxy_enabled: boolean
+  restore_proxy_on_exit: boolean
+  dns_mode: AggregationDnsMode
+  dns_servers: string[]
+  doh_url: string
+  health_check_enabled: boolean
+  health_check_interval_seconds: number
+  health_check_timeout_seconds: number
+  health_check_url: string
+  fallback_ip: string
+  bypass: string[]
+}
+
+export interface AggregationInterfaceDto {
+  name: string
+  description: string
+  index: number
+  up: boolean
+  is_virtual: boolean
+  ipv4: string[]
+  subnet_mask: string
+  gateway: string
+}
+
+export interface AggregationConfigBundleDto {
+  config: AggregationConfigDto
+  interfaces: AggregationInterfaceDto[]
+  managed_ips: string[]
+  protected_ips: string[]
+  elevated: boolean
+  address_management_supported?: boolean
+}
+
+export interface AggregationPerIpDto {
+  ip: string
+  conns: number
+  active: number
+  bytes_down: number
+  bytes_up: number
+  down_bytes_per_sec: number
+  up_bytes_per_sec: number
+  healthy: boolean
+  share: number
+  attached: boolean
+  last_error?: string
+}
+
+export interface AggregationStateDto {
+  supported: boolean
+  state: AggregationStatusKind
+  running: boolean
+  interface_name: string
+  fallback_ip: string
+  socks5_listen: string
+  http_listen: string
+  strategy: AggregationStrategy
+  system_proxy_enabled: boolean
+  elevated: boolean
+  uptime_seconds: number
+  total_conns: number
+  active_conns: number
+  bytes_down: number
+  bytes_up: number
+  down_bytes_per_sec: number
+  up_bytes_per_sec: number
+  healthy_ips: number
+  configured_ips: number
+  missing_ips: string[]
+  per_ip: AggregationPerIpDto[]
+  message: string
+}
+
+export interface AggregationIpActionDto {
+  ok: boolean
+  elevating: boolean
+  interface_name: string
+  added: string[]
+  existed: string[]
+  removed: string[]
+  missing: string[]
+  message: string
+}
+
+export interface AggregationProbeItemDto {
+  ip: string
+  attached: boolean
+  ok: boolean
+  rtt_ms: number | null
+  error: string
+}
+
+export interface AggregationCheckResultDto {
+  ok: boolean
+  interface_name: string
+  gateway: string
+  gateway_ok: boolean
+  gateway_rtt_ms: number | null
+  gateway_error: string
+  target: string
+  items: AggregationProbeItemDto[]
+  message: string
 }

@@ -11,12 +11,12 @@ const MORPH = { duration: 0.46, ease: [0.32, 0.72, 0, 1] } as const
 const BACK = { duration: 0.28, ease: [0.4, 0, 0.2, 1] } as const
 
 interface CardOptions {
-  preferredWidth?: number; dynamic?: boolean; detailsSelector?: string; className?: string; popupId?: string; manageFocus?: boolean
+  preferredWidth?: number; dynamic?: boolean; detailsSelector?: string; className?: string; popupId?: string; manageFocus?: boolean; surface?: 'origin' | 'paper'
 }
 interface CardPopoverProps extends CardOptions {
   open: boolean; identity: string; label: string; source: string; onClose(): void; children: ReactNode
 }
-interface SurfaceProps extends Required<Pick<CardOptions, 'preferredWidth' | 'dynamic' | 'detailsSelector' | 'className' | 'manageFocus'>> {
+interface SurfaceProps extends Required<Pick<CardOptions, 'preferredWidth' | 'dynamic' | 'detailsSelector' | 'className' | 'manageFocus' | 'surface'>> {
   item: Item; reduce: boolean; onGone(key: number): void; popupId?: string
 }
 
@@ -49,7 +49,7 @@ function readOrigin(element: HTMLElement | null): Origin | null {
 
 /** One reversible source-card transition for course details and editable network settings. */
 export function CardPopover({ open, identity, label, source, onClose, children, preferredWidth = POP_WIDTH,
-  dynamic = false, detailsSelector = '[data-pop-detail], .one-pop-c-x', className = '', popupId, manageFocus = true }: CardPopoverProps) {
+  dynamic = false, detailsSelector = '[data-pop-detail], .one-pop-c-x', className = '', popupId, manageFocus = true, surface = 'origin' }: CardPopoverProps) {
   useOverlay(open, () => document.querySelector<HTMLElement>(popupId ? `[id="${popupId}"]` : '.one-pop-c:not(.is-closing), .one-pop-c-static'), onClose)
   const reduce = !!useReducedMotion()
   const nextOrigin = useRef<Origin | null>(null)
@@ -92,12 +92,12 @@ export function CardPopover({ open, identity, label, source, onClose, children, 
       <div className="one-pop-in">{children}</div>
     </div>}
     {items.map((item) => <MorphCard key={item.key} item={item} reduce={reduce} onGone={drop}
-      preferredWidth={preferredWidth} dynamic={dynamic} detailsSelector={detailsSelector} className={className} popupId={popupId} manageFocus={manageFocus} />)}
+      preferredWidth={preferredWidth} dynamic={dynamic} detailsSelector={detailsSelector} className={className} popupId={popupId} manageFocus={manageFocus} surface={surface} />)}
   </>
   return typeof document !== 'undefined' && document.body ? createPortal(layers, document.body) : layers
 }
 
-function MorphCard({ item, reduce, onGone, preferredWidth, dynamic, detailsSelector, className, popupId, manageFocus }: SurfaceProps) {
+function MorphCard({ item, reduce, onGone, preferredWidth, dynamic, detailsSelector, className, popupId, manageFocus, surface }: SurfaceProps) {
   const box = useRef<HTMLDivElement>(null)
   const inner = useRef<HTMLDivElement>(null)
   const shared = useRef<SharedCourseText[]>([])
@@ -105,6 +105,9 @@ function MorphCard({ item, reduce, onGone, preferredWidth, dynamic, detailsSelec
   const running = useRef<{ stop(): void }[]>([])
   const isClosing = useRef(item.closing)
   const { origin, closing } = item
+  const paper = typeof document !== 'undefined' ? getComputedStyle(document.documentElement).getPropertyValue('--paper').trim() || '#f2f1ec' : '#f2f1ec'
+  const isPaper = surface === 'paper'
+  const dark = isPaper ? false : origin.dark
   useLayoutEffect(() => { isClosing.current = closing }, [closing])
   // Restore the source in the same commit that removes this layer, before paint.
   useLayoutEffect(() => {
@@ -139,6 +142,7 @@ function MorphCard({ item, reduce, onGone, preferredWidth, dynamic, detailsSelec
     origin.element?.setAttribute('data-pop', String(item.key))
     const measureTarget = () => popupBounds(source, { width: innerWidth, height: innerHeight }, Math.min(content.offsetHeight, innerHeight - POP_MARGIN * 2), preferredWidth)
     if (reduce) {
+      if (isPaper) element.style.backgroundColor = paper
       if (manageFocus) element.focus({ preventScroll: true })
       if (!dynamic) return
       const fit = () => {
@@ -170,18 +174,19 @@ function MorphCard({ item, reduce, onGone, preferredWidth, dynamic, detailsSelec
       controls.forEach((control) => control.stop())
       place(target)
       element.style.boxShadow = shadow
+      if (isPaper) element.style.backgroundColor = paper
       labels.forEach((label) => { placeCourseText(label, targetTextStyle()); Object.assign(label.ghost.style, targetGhostStyle(label)) })
       details.forEach((node) => Object.assign(node.style, { opacity: '1', transform: 'translateY(0px) scale(1)' }))
       if (!dynamic && scrollable) content.style.overflow = 'auto'
       if (manageFocus && document.activeElement === document.body) element.focus({ preventScroll: true })
     }
-    let surface: { stop(): void } | undefined
+    let surfaceAnim: { stop(): void } | undefined
     const grow = () => {
-      surface?.stop()
+      surfaceAnim?.stop()
       surfaceDone = false
       const current = ++generation
-      const control = animate(element, { ...target, boxShadow: shadow }, MORPH)
-      surface = control; controls.push(control)
+      const control = animate(element, { ...target, boxShadow: shadow, ...(isPaper ? { backgroundColor: paper } : {}) }, MORPH)
+      surfaceAnim = control; controls.push(control)
       Promise.resolve(control).then(() => { if (!cancelled && current === generation) { surfaceDone = true; settle() } })
     }
     Promise.all([...controls]).then(() => { textDone = true; settle() })
@@ -198,7 +203,7 @@ function MorphCard({ item, reduce, onGone, preferredWidth, dynamic, detailsSelec
     observer?.observe(content)
     if (dynamic) addEventListener('resize', fit)
     return () => { cancelled = true; observer?.disconnect(); removeEventListener('resize', fit); controls.forEach((control) => control.stop()) }
-  }, [origin, reduce, preferredWidth, dynamic, detailsSelector, manageFocus, item.key])
+  }, [origin, reduce, preferredWidth, dynamic, detailsSelector, manageFocus, item.key, isPaper, paper])
 
   useEffect(() => {
     if (!closing) return
@@ -216,16 +221,16 @@ function MorphCard({ item, reduce, onGone, preferredWidth, dynamic, detailsSelec
       return [animate(label.element, sourceTextStyle(label, frame, source), BACK), animate(label.ghost, sourceGhostStyle(frame, source), BACK)]
     })
     const shadow = origin.element?.isConnected ? getComputedStyle(origin.element).boxShadow : origin.shadow
-    const surface = animate(element, { ...source, boxShadow: shadow }, BACK)
-    const controls = [surface, ...labels, ...additional.current.map((node) => animate(node,
+    const surfaceAnim = animate(element, { ...source, boxShadow: shadow, ...(isPaper ? { backgroundColor: origin.background } : {}) }, BACK)
+    const controls = [surfaceAnim, ...labels, ...additional.current.map((node) => animate(node,
       { opacity: 0, transform: dynamic ? 'translateY(8px)' : 'translateY(8px) scale(.96)' }, BACK))]
     running.current = controls
     Promise.all(controls).then(() => { if (!cancelled) release() })
     return () => { cancelled = true; controls.forEach((control) => control.stop()) }
-  }, [closing, origin, reduce, onGone, item.key, dynamic])
+  }, [closing, origin, reduce, onGone, item.key, dynamic, isPaper])
 
   return (
-    <div ref={box} className={['one-pop-c', className, origin.dark ? 'is-dark' : 'is-light', closing ? 'is-closing' : ''].filter(Boolean).join(' ')} style={{ left: 0, top: 0, width: POP_WIDTH, background: origin.background }}
+    <div ref={box} className={['one-pop-c', className, dark ? 'is-dark' : 'is-light', closing ? 'is-closing' : ''].filter(Boolean).join(' ')} style={{ left: 0, top: 0, width: POP_WIDTH, background: reduce && isPaper ? paper : origin.background }}
       id={closing ? undefined : popupId} role="dialog" aria-modal="true" aria-label={item.label} tabIndex={manageFocus ? -1 : undefined} onKeyDown={manageFocus ? containFormFocus : undefined} inert={closing}>
       <div ref={inner} className="one-pop-in">{item.content}</div>
     </div>

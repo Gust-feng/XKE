@@ -20,25 +20,24 @@ export function SwToggle({ on, onChange, label, disabled = false }: { on: boolea
   </button>
 }
 
-export function Row({ label, children, i, onClick, networkPopup = false }: { label: string; children?: ReactNode; i: number; onClick?(): void; networkPopup?: boolean }) {
-  const { sheet } = useStore()
+export function Row({ label, children, i, onClick }: { label: string; children?: ReactNode; i: number; onClick?(): void }) {
   const Tag = onClick ? 'button' : 'div'
-  return <Tag className={`st-row sw-in${onClick ? ' is-link' : ''}`} style={d(i)} onClick={onClick} data-network-config-trigger={networkPopup ? '' : undefined} aria-haspopup={networkPopup ? 'dialog' : undefined} aria-expanded={networkPopup ? sheet?.type === 'network' : undefined} aria-controls={networkPopup ? 'network-config-panel' : undefined}>
-    <span className="st-l"><span data-course-text={networkPopup ? 'title' : undefined}>{label}</span></span>
+  return <Tag className={`st-row sw-in${onClick ? ' is-link' : ''}`} style={d(i)} onClick={onClick}>
+    <span className="st-l"><span>{label}</span></span>
     <span className="st-r">{children}</span>
   </Tag>
 }
 
-/** 设置保持为低频操作：账号、课表（显示与自动更新）、校园网入口和系统桌面项。 */
+/** 设置页保持均衡两栏（课表 | 系统）与底部学期点阵；校园网参数全部收口在「校园网」页面内。 */
 export function SwissSettings() {
-  const { settings, schedule, user, updateSettings, openSheet, openAuth, preview, authBusy, syncing } = useStore()
+  const { settings, schedule, user, updateSettings, openAuth, preview, authBusy, syncing } = useStore()
   const updates = useAppUpdates()
   const recognition = useCaptchaRecognition(user?.student.student_id, settings?.autoCaptchaEnabled !== false, authBusy || syncing)
   const recognitionState = settings?.autoCaptchaEnabled === false ? 'disabled' : recognition?.state || 'idle'
   const recognitionLabel = recognitionState === 'disabled' ? '已关闭' : recognitionState === 'recognizing'
     ? `识别中 ${recognition?.attempt || 1}/3` : recognitionState === 'manual_required' ? '需手动'
       : recognitionState === 'unavailable' ? '不可用' : '已开启'
-  // 桌面提醒属于开发者预览：连续点击版本号七次解锁显示；单独单击版本号仍打开应用更新面板。
+  // 桌面提醒属于开发者预览：连续点击应用更新行（版本号）七次解锁显示；单击打开应用更新面板。
   // Hooks 必须位于下方 settings 早退之前，避免条件渲染的 hook 数量变化。
   const [devNotifications, setDevNotifications] = useState(false)
   const [versionHint, setVersionHint] = useState('')
@@ -76,22 +75,42 @@ export function SwissSettings() {
   const reminder = reminderMinutes(settings.remindBefore)
   const term = schedule?.term
   const termOptions = schedule ? personalTerms(schedule, user?.student.enrollment_date || '', term?.id || term?.name) : []
+  const versionText = updates.data?.current_version ? `v${updates.data.current_version.replace(/^v/i, '')}` : '版本'
+  const hasUpdate = updates.data?.status === 'ready' || updates.data?.status === 'available'
   return <div className="st sw-grid">
     <section className="st-col st-a">
       <h2 className="st-h sw-in" style={d(0)}>课表</h2>
       {termOptions.length > 1 && <span className="sr-only" aria-label="查看学期">{termOptions.map((option) => option.label).join('、')}</span>}
       {/* 教务登录：换学号、密码改了之后重新认证，都走这一个入口 */}
-      <Row i={2} label="教务登录" onClick={openAuth}>
-        <svg className="one-network-open" viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="square" aria-hidden="true"><path d="M4 10h12M11 5l5 5-5 5" /></svg>
+      <Row i={1.5} label="教务登录" onClick={openAuth}>
+        <svg className="st-arrow" viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="square" aria-hidden="true"><path d="M4 10h12M11 5l5 5-5 5" /></svg>
       </Row>
-      <Row i={2.5} label="验证码自动识别">
-        <span className="st-captcha-state" data-state={recognitionState} title={recognition?.message || undefined} role="status" aria-live="polite"><i aria-hidden="true" />{recognitionState === 'recognizing' ? <><span className="sr-only">识别中 </span>{recognition?.attempt || 1}/3</> : recognitionLabel}</span>
+      <Row i={2} label="验证码自动识别">
+        {recognitionState !== 'idle' && <span className="st-captcha-state" data-state={recognitionState} title={recognition?.message || undefined} role="status" aria-live="polite"><i aria-hidden="true" />{recognitionState === 'recognizing' ? <><span className="sr-only">识别中 </span>{recognition?.attempt || 1}/3</> : recognitionLabel}</span>}
         <SwToggle label="验证码自动识别" on={settings.autoCaptchaEnabled !== false} onChange={(value) => { void updateSettings({ autoCaptchaEnabled: value }) }} />
       </Row>
-      <Row i={3} label="显示周末">
+      <Row i={2.5} label="显示周末">
         <SwToggle label="显示周末" on={settings.showWeekend} onChange={(value) => updateSettings({ showWeekend: value })} />
       </Row>
-      <Row i={3.5} label="课前提醒">
+      <Row i={3} label="自动更新课表">
+        <SwToggle label="自动更新课表" on={settings.autoRefresh === true} onChange={(value) => updateSettings({ autoRefresh: value })} />
+      </Row>
+      {settings.autoRefresh && <div className="st-refresh-sub sw-in" style={d(3.4)}>
+        <span className="st-seg" role="radiogroup" aria-label="更新频率">
+          {(['daily', 'interval'] as const).map((mode) => <button key={mode} role="radio" aria-checked={(settings.refreshMode || 'daily') === mode} className={(settings.refreshMode || 'daily') === mode ? 'on' : ''} onClick={() => updateSettings({ refreshMode: mode })}>
+            {(settings.refreshMode || 'daily') === mode && <motion.i layoutId="st-refresh-mode" transition={{ duration: 0.26, ease: EASE }} />}
+            <span>{mode === 'daily' ? '每天' : '间隔'}</span>
+          </button>)}
+        </span>
+        {settings.refreshMode === 'interval'
+          ? <RefreshInput key={settings.refreshHours ?? 4} kind="interval" value={String(settings.refreshHours ?? 4)} save={(value) => updateSettings({ refreshHours: Number(value) })} />
+          : <RefreshInput key={settings.refreshTime || '20:00'} kind="daily" value={settings.refreshTime || '20:00'} save={(value) => updateSettings({ refreshTime: value })} />}
+      </div>}
+    </section>
+
+    <section className="st-col st-b">
+      <h2 className="st-h sw-in" style={d(4)}>系统</h2>
+      <Row i={4.5} label="课前提醒">
         <span className="st-seg st-reminder" role="radiogroup" aria-label="课前提醒">
           {reminderOptions(reminder).map((minutes) => <button key={minutes} role="radio" aria-label={minutes ? `上课前 ${minutes} 分钟提醒` : '关闭课前提醒'} disabled={settings.desktopSupported === false} aria-checked={reminder === minutes} className={reminder === minutes ? 'on' : ''} onClick={() => updateSettings({ remindBefore: minutes })}>
             {reminder === minutes && <motion.i layoutId="st-seg" transition={{ duration: 0.26, ease: EASE }} />}
@@ -99,41 +118,21 @@ export function SwissSettings() {
           </button>)}
         </span>
       </Row>
-      <Row i={4} label="自动更新课表">
-        <SwToggle label="自动更新课表" on={settings.autoRefresh === true} onChange={(value) => updateSettings({ autoRefresh: value })} />
-      </Row>
-      {settings.autoRefresh && <>
-        <Row i={4.5} label="更新频率">
-          <span className="st-seg" role="radiogroup" aria-label="更新频率">
-            {(['daily', 'interval'] as const).map((mode) => <button key={mode} role="radio" aria-checked={(settings.refreshMode || 'daily') === mode} className={(settings.refreshMode || 'daily') === mode ? 'on' : ''} onClick={() => updateSettings({ refreshMode: mode })}>
-              {(settings.refreshMode || 'daily') === mode && <motion.i layoutId="st-refresh-mode" transition={{ duration: 0.26, ease: EASE }} />}
-              <span>{mode === 'daily' ? '每天' : '间隔'}</span>
-            </button>)}
-          </span>
-        </Row>
-        {settings.refreshMode === 'interval'
-          ? <Row i={4.6} label="间隔小时"><RefreshInput key={settings.refreshHours ?? 4} kind="interval" value={String(settings.refreshHours ?? 4)} save={(value) => updateSettings({ refreshHours: Number(value) })} /></Row>
-          : <Row i={4.6} label="更新时间"><RefreshInput key={settings.refreshTime || '20:00'} kind="daily" value={settings.refreshTime || '20:00'} save={(value) => updateSettings({ refreshTime: value })} /></Row>}
-      </>}
-
-    </section>
-
-    <section className="st-col st-b">
-      <h2 className="st-h sw-in" style={d(5)}>校园网</h2>
-      <Row i={6} label="自动保持连接">
-        <SwToggle label="自动保持连接" on={settings.netAutoLogin} onChange={(value) => updateSettings({ netAutoLogin: value })} />
-      </Row>
-      <Row i={7} label="连接设置" networkPopup onClick={() => openSheet({ type: 'network' })}>
-        <svg className="one-network-open" viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="square" aria-hidden="true"><path d="M4 10h12M11 5l5 5-5 5" /></svg>
-      </Row>
-
-    </section>
-
-    <section className="st-col st-c">
-      <h2 className="st-h st-system-heading sw-in" style={d(8)}><span>系统</span><button type="button" className="st-version num" onClick={handleVersionClick} aria-label={`应用版本与更新${versionHint ? `，${versionHint}` : ''}`} aria-haspopup="dialog" aria-expanded={updates.open} data-ready={updates.data?.status === 'ready' || updates.data?.status === 'available'}>{versionHint || (updates.data?.current_version ? `v${updates.data.current_version.replace(/^v/i, '')}` : '版本')}</button></h2>
-      <Row i={9} label="开机启动">
+      <Row i={5} label="开机启动">
         <SwToggle label="开机启动" on={settings.launchAtLogin} onChange={(value) => updateSettings({ launchAtLogin: value })} disabled={settings.desktopSupported === false} />
       </Row>
+      <button type="button" className="st-row sw-in is-link st-version" style={d(5.5)} onClick={handleVersionClick}
+        aria-label={`应用版本与更新，${versionText}${versionHint ? `，${versionHint}` : ''}`} aria-haspopup="dialog" aria-expanded={updates.open}
+        data-ready={hasUpdate}>
+        <span className="st-l"><span>应用更新</span></span>
+        <span className="st-r">
+          <span className="st-version-tag num" data-ready={hasUpdate || undefined}>
+            {hasUpdate && <i aria-hidden="true" />}
+            {versionHint || versionText}
+          </span>
+          <svg className="st-arrow" viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="square" aria-hidden="true"><path d="M4 10h12M11 5l5 5-5 5" /></svg>
+        </span>
+      </button>
       {devNotifications && <DesktopNotificationSettings />}
     </section>
 
@@ -155,7 +154,10 @@ function RefreshInput({ kind, value, save }: { kind: 'daily' | 'interval'; value
       void save(draft).finally(() => { setDraft(value); setSaving(false) })
     }
   }
-  return <input className="st-input num" disabled={saving} aria-label={kind === 'daily' ? '课表每日更新时间' : '课表更新间隔小时'} type={kind === 'daily' ? 'time' : 'number'} min={kind === 'daily' ? undefined : 1} max={kind === 'daily' ? undefined : 8760} step={kind === 'daily' ? 60 : 1} value={draft} onChange={(event) => setDraft(event.target.value)} onBlur={commit} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); if (event.key === 'Escape') { event.preventDefault(); setDraft(value) } }} />
+  return <span className="st-refresh-val">
+    <input className="st-input num" disabled={saving} aria-label={kind === 'daily' ? '课表每日更新时间' : '课表更新间隔小时'} type={kind === 'daily' ? 'time' : 'number'} min={kind === 'daily' ? undefined : 1} max={kind === 'daily' ? undefined : 8760} step={kind === 'daily' ? 60 : 1} value={draft} onChange={(event) => setDraft(event.target.value)} onBlur={commit} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); if (event.key === 'Escape') { event.preventDefault(); setDraft(value) } }} />
+    {kind === 'interval' && <span className="st-unit">小时</span>}
+  </span>
 }
 
 /** Personal information keeps the display name as its only primary identity. */

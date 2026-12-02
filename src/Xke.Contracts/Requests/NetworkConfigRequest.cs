@@ -28,4 +28,16 @@ public sealed class NetworkConfigRequest : NetworkSettingsRequest
 
     [JsonPropertyName("mobile_password")]
     public string MobilePassword { get; init; } = string.Empty;
+
+    [JsonPropertyName("eportal_enabled")]
+    public bool? EportalEnabled { get; init; }
+
+    [JsonPropertyName("accounts_text")]
+    public string? AccountsText { get; init; }
+
+    [JsonPropertyName("gateway")]
+    public string? Gateway { get; init; }
+
+    [JsonPropertyName("mac_override")]
+    public string? MacOverride { get; init; }
 }

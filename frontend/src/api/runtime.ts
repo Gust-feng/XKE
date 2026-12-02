@@ -1,7 +1,24 @@
 import { adaptNetwork, adaptSemester, adaptSettings, adaptWeek, settingsPatches } from './adapters'
-import type { AccountSettingsDto, AuthDto, CaptchaDto, ConfigDto, DesktopPayloadDto, JobStateDto, NetworkConfigDto, NetworkStatusDto, NetworkSummaryDto, SemesterDto, WeekDto } from './dto'
+import type {
+  AccountSettingsDto,
+  AggregationCheckResultDto,
+  AggregationConfigBundleDto,
+  AggregationConfigDto,
+  AggregationIpActionDto,
+  AggregationStateDto,
+  AuthDto,
+  CaptchaDto,
+  ConfigDto,
+  DesktopPayloadDto,
+  JobStateDto,
+  NetworkConfigDto,
+  NetworkStatusDto,
+  SemesterDto,
+  WeekDto,
+} from './dto'
 import { ApiError, HttpClient } from './http'
 import type { Api, AuthResult, Captcha, Schedule, Settings, Workspace } from './types'
+import { humanizeAggregationMessage, summarizeCheckMessage, unsupportedAggregationState } from '../lib/aggregation'
 
 export function challenge(dto: CaptchaDto, purpose: Captcha['purpose']): Captcha {
   return { kind: 'captcha', purpose, id: dto.challenge_id, image: dto.captcha_image,
@@ -211,10 +228,11 @@ export class RuntimeApi implements Api {
   async netLogin() {
     return adaptNetwork(await this.http.request<NetworkStatusDto>('/api/network/maintain', { force: false }), this.auth?.student.student_id || '')
   }
-  async netLogout(): Promise<never> { throw new ApiError(501, '后端暂不支持断开校园网') }
+  async netLogout() {
+    return adaptNetwork(await this.http.request<NetworkStatusDto>('/api/network/disconnect', {}), this.auth?.student.student_id || '')
+  }
   async kickDevice(): Promise<never> { throw new ApiError(501, '后端暂不支持设备列表及设备下线') }
   getNetworkConfig() { return this.http.request<NetworkConfigDto>('/api/network/config') }
-  getNetworkSummary() { return this.http.request<NetworkSummaryDto>('/api/network/summary') }
   saveNetworkConfig(patch: Record<string, string | number | boolean | string[]>) {
     return this.http.request<NetworkConfigDto>('/api/network/config', patch)
   }
@@ -226,5 +244,70 @@ export class RuntimeApi implements Api {
     if (network.status === 'rejected') throw network.reason
     if (schedule.status === 'rejected') throw schedule.reason
     return { network: network.value, schedule: schedule.value }
+  }
+
+  private async callAggregation<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+    try {
+      return body === undefined
+        ? await this.read<T>(path, signal)
+        : await this.http.request<T>(path, body, false, false, signal)
+    } catch (error) {
+      if (error instanceof ApiError && (error.status === 403 || error.status === 404 || error.status === 501)) {
+        throw new ApiError(error.status, '未启用带宽聚合组件', error.authenticated)
+      }
+      if (error instanceof ApiError) {
+        throw new ApiError(error.status, humanizeAggregationMessage(error.message, error.message), error.authenticated)
+      }
+      throw error
+    }
+  }
+  async getAggregationState(signal?: AbortSignal): Promise<AggregationStateDto> {
+    try {
+      const state = await this.read<AggregationStateDto>('/api/network/aggregation', signal)
+      return state.message ? { ...state, message: humanizeAggregationMessage(state.message, state.message) } : state
+    } catch (error) {
+      if (error instanceof ApiError && (error.status === 403 || error.status === 404 || error.status === 501)) {
+        return unsupportedAggregationState()
+      }
+      if (error instanceof ApiError) {
+        throw new ApiError(error.status, humanizeAggregationMessage(error.message, error.message), error.authenticated)
+      }
+      throw error
+    }
+  }
+  getAggregationConfig(signal?: AbortSignal) {
+    return this.callAggregation<AggregationConfigBundleDto>('/api/network/aggregation/config', undefined, signal)
+  }
+  saveAggregationConfig(config: AggregationConfigDto) {
+    return this.callAggregation<AggregationConfigBundleDto>('/api/network/aggregation/config', config)
+  }
+  startAggregation() {
+    return this.callAggregation<AggregationStateDto>('/api/network/aggregation/start', {})
+  }
+  stopAggregation() {
+    return this.callAggregation<AggregationStateDto>('/api/network/aggregation/stop', {})
+  }
+  applyAggregationIps(interfaceName: string, ips: string[]) {
+    return this.callAggregation<AggregationIpActionDto>('/api/network/aggregation/ips/apply', { interface_name: interfaceName, ips })
+  }
+  cleanAggregationIps(interfaceName: string) {
+    return this.callAggregation<AggregationIpActionDto>('/api/network/aggregation/ips/clean', { interface_name: interfaceName })
+  }
+  async checkAggregation(interfaceName?: string, ips?: string[]) {
+    const result = await this.callAggregation<AggregationCheckResultDto>('/api/network/aggregation/check', {
+      ...(interfaceName ? { interface_name: interfaceName } : {}),
+      ...(ips ? { ips } : {}),
+    })
+    return {
+      ...result,
+      message: summarizeCheckMessage(result),
+      items: result.items.map((item) => ({
+        ...item,
+        error: item.error ? humanizeAggregationMessage(item.error, item.error) : '',
+      })),
+    }
+  }
+  setAggregationSysProxy(enabled: boolean) {
+    return this.callAggregation<AggregationStateDto>('/api/network/aggregation/sysproxy', { action: enabled ? 'on' : 'off' })
   }
 }

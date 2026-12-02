@@ -231,10 +231,13 @@ export function TermCap() {
             </li>)}
           </ol>
           <div className="one-pop-sync">
-            <span role="status">{refreshing ? '更新中' : notice ? notice.label : updated ? syncedLabel(updated) : '还没更新过'}</span>
+            <span role="status">{refreshing ? '更新中' : notice ? notice.label === '自动更新失败' ? '上次自动更新未完成' : notice.label : updated ? syncedLabel(updated) : '还没更新过'}</span>
             <button aria-label={notice?.requiresLogin ? '连接教务' : '刷新课表'} disabled={syncing || !!captcha} onClick={() => { setOpen(false); if (notice?.requiresLogin) void connect(); else void sync() }}>{notice?.requiresLogin ? '连接教务' : <>刷新<kbd>R</kbd></>}</button>
           </div>
-          {notice && <p className="one-sync-error">{notice.detail}</p>}
+          {notice && !refreshing && <div className="one-sync-error">
+            <p>{notice.detail}</p>
+            {notice.diagnostics && <details><summary>技术详情</summary><p>{notice.diagnostics}</p></details>}
+          </div>}
         </motion.div>}
       </AnimatePresence>
     </div>

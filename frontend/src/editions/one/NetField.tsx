@@ -12,17 +12,19 @@ type Mode = 'off' | 'busy' | 'on'
  * · 已连接：点阵变成一块时钟屏——当前时间 HH:MM 用实心墨点拼出，底下是一层随「风」轻微起伏的淡点。
  *   换分钟时，变化的点按列错开慢慢长出 / 收回。
  */
-export function NetField({ mode, onScore }: { mode: Mode; onScore?: (n: number | null) => void }) {
+export function NetField({ mode, hideClock = false, onScore }: { mode: Mode; hideClock?: boolean; onScore?: (n: number | null) => void }) {
   const cv = useRef<HTMLCanvasElement>(null)
   const modeRef = useRef(mode)
+  const hideClockRef = useRef(hideClock)
   const scoreRef = useRef(onScore)
   const wakeRef = useRef<(() => void) | null>(null)
   useEffect(() => {
     modeRef.current = mode
+    hideClockRef.current = hideClock
     scoreRef.current = onScore
     // Reduced-motion mode renders static frames only; wake it when inputs change.
     wakeRef.current?.()
-  }, [mode, onScore])
+  }, [mode, hideClock, onScore])
 
   useEffect(() => {
     const c = cv.current
@@ -135,6 +137,7 @@ export function NetField({ mode, onScore }: { mode: Mode; onScore?: (n: number |
     addEventListener('keydown', keydown, true)
 
     const w = { off: modeRef.current === 'off' ? 1 : 0, busy: modeRef.current === 'busy' ? 1 : 0, on: modeRef.current === 'on' ? 1 : 0 }
+    let clockFade = hideClockRef.current ? 0 : 1
     let raf = 0
     let clockTimer: ReturnType<typeof setTimeout> | undefined
     let last = performance.now()
@@ -187,6 +190,8 @@ export function NetField({ mode, onScore }: { mode: Mode; onScore?: (n: number |
       w.busy += ((m === 'busy' ? 1 : 0) - w.busy) * k
       // 连接时不靠权重淡入，由波前决定每一格何时进入「已连接」
       w.on += ((m === 'on' ? 1 : 0) - w.on) * (m === 'on' ? 1 : k)
+      const fadeK = reduce ? 1 : 1 - Math.exp(-dt * 8)
+      clockFade += ((hideClockRef.current ? 0 : 1) - clockFade) * fadeK
 
       if (g.on) {
         g.acc += dt
@@ -239,11 +244,12 @@ export function NetField({ mode, onScore }: { mode: Mode; onScore?: (n: number |
             if (age > 0 || m !== 'on') {
               const wind = noise(i * 0.09 - t * 0.12, j * 0.09 + t * 0.04) * 0.6 + noise(i * 0.21 + t * 0.07, j * 0.21) * 0.4
               const wn = Math.max(0, Math.min(1, (wind - 0.5) * 2.4 + 0.5))
-              let o = 0.1 + wn * wn * 0.26
+              const windFade = 0.5 + 0.5 * clockFade
+              let o = (0.1 + wn * wn * 0.26) * windFade
               // 时钟：换分钟时，变了的点按列错开、慢慢长出 / 收回
               const idx = j * cols + i
               const a0 = clk.prev[idx] ?? 0, a1 = clk.cur[idx] ?? 0
-              const lit = a0 === a1 ? a1 : a0 + (a1 - a0) * ease((t - clk.at - i * 0.018) / 0.9)
+              const lit = (a0 === a1 ? a1 : a0 + (a1 - a0) * ease((t - clk.at - i * 0.018) / 0.9)) * clockFade
               o = o + (1 - o) * lit
               if (m === 'on' && age < 0.9) {
                 const flash = Math.exp(-age * 10)

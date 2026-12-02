@@ -77,6 +77,11 @@ export interface NetStatus {
   campusConnected?: boolean
   devicesSupported?: boolean
   disconnectSupported?: boolean
+  eportalAvailable?: boolean
+  eportalEnabled?: boolean
+  hasEportalAccounts?: boolean
+  connectedAccount?: string
+  macDisplay?: string
   message?: string
   checkedAt?: string
   error?: string
@@ -132,7 +137,6 @@ export interface Api {
   getSemester(term?: string, context?: Schedule | null): Promise<Schedule>
 
   getNetStatus(): Promise<NetStatus>
-  getNetworkSummary(): Promise<import('./dto').NetworkSummaryDto>
   netLogin(): Promise<NetStatus>
   netLogout(): Promise<NetStatus>
   kickDevice(id: string): Promise<NetStatus>
@@ -149,6 +153,16 @@ export interface Api {
   saveNetworkConfig(patch: Record<string, string | number | boolean | string[]>): Promise<import('./dto').NetworkConfigDto>
   getCaptchaRecognition(signal?: AbortSignal): Promise<import('./dto').CaptchaRecognitionDto>
   getJobs(signal?: AbortSignal): Promise<{ network: import('./dto').JobStateDto; schedule: import('./dto').JobStateDto }>
+
+  getAggregationState?(signal?: AbortSignal): Promise<import('./dto').AggregationStateDto>
+  getAggregationConfig?(signal?: AbortSignal): Promise<import('./dto').AggregationConfigBundleDto>
+  saveAggregationConfig?(config: import('./dto').AggregationConfigDto): Promise<import('./dto').AggregationConfigBundleDto>
+  startAggregation?(): Promise<import('./dto').AggregationStateDto>
+  stopAggregation?(): Promise<import('./dto').AggregationStateDto>
+  applyAggregationIps?(interfaceName: string, ips: string[]): Promise<import('./dto').AggregationIpActionDto>
+  cleanAggregationIps?(interfaceName: string): Promise<import('./dto').AggregationIpActionDto>
+  checkAggregation?(interfaceName?: string, ips?: string[]): Promise<import('./dto').AggregationCheckResultDto>
+  setAggregationSysProxy?(enabled: boolean): Promise<import('./dto').AggregationStateDto>
 }
 
 export interface Workspace {

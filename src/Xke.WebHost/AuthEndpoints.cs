@@ -104,10 +104,12 @@ public static partial class XkeWebHostApplication
             return Ok(result.Message, result.Payload);
         });
 
-        auth.MapPost("/logout", (AuthService authService, HttpContext context) =>
+        auth.MapPost("/logout", async (AuthService authService, Xke.WebHost.Bandwidth.BandwidthBridge bandwidth, HttpContext context) =>
         {
             var sessionId = ResolveSessionId(context);
             var message = authService.Logout(sessionId);
+            using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            await bandwidth.StopSessionAsync(sessionId, cleanup.Token);
             return Ok(message);
         });
     }

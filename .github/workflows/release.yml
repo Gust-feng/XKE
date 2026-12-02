@@ -107,17 +107,7 @@ jobs:
       - run: npm --prefix frontend run build
       - name: Package the verified runtime without personal data
         shell: pwsh
-        env:
-          CAMPUS_CONFIG: ${{ secrets.XKE_CAMPUS_SELF_SERVICE_CONFIG }}
-        run: |
-          if ([string]::IsNullOrWhiteSpace($env:CAMPUS_CONFIG)) { throw 'Campus summary endpoint configuration is missing.' }
-          $path = Join-Path $env:RUNNER_TEMP 'xke-campus-release.json'
-          try {
-            [IO.File]::WriteAllText($path, $env:CAMPUS_CONFIG)
-            ./tools/package-desktop.ps1 -OutputDir artifacts/github-release -CampusSelfServiceConfigPath $path
-          } finally {
-            if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force }
-          }
+        run: ./tools/package-desktop.ps1 -OutputDir artifacts/github-release
       - name: Upload a draft, verify downloaded assets, then publish
         shell: pwsh
         run: |
@@ -125,7 +115,7 @@ jobs:
           [xml]$props = Get-Content Directory.Build.props -Raw
           $version = [string]$props.Project.PropertyGroup.Version
           $releaseRoot = (Resolve-Path artifacts/github-release).Path
-          Assert-VelopackRelease $releaseRoot $version win $true
+          Assert-VelopackRelease $releaseRoot $version win $false
           $files = @(Get-ChildItem -LiteralPath $releaseRoot -File | Sort-Object Name)
           $checksums = Join-Path $env:RUNNER_TEMP 'SHA256SUMS.txt'
           $lines = $files | ForEach-Object { '{0}  {1}' -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name }

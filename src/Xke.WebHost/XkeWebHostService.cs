@@ -29,6 +29,9 @@ public sealed class XkeWebHostService : IAsyncDisposable
         var launchOptions = new XkeWebHostOptions
         {
             HostMode = _options.HostMode,
+            BandwidthComponent = _options.BandwidthComponent,
+            BandwidthClient = _options.BandwidthClient,
+            EportalExtension = _options.EportalExtension,
             CaptchaRecognizer = _options.CaptchaRecognizer,
             AppUpdates = _options.AppUpdates,
             AllowedFrontendOrigins = _options.AllowedFrontendOrigins,
@@ -43,8 +46,6 @@ public sealed class XkeWebHostService : IAsyncDisposable
             ScheduleSnapshotSource = _options.ScheduleSnapshotSource,
             ScheduleApiOptions = _options.ScheduleApiOptions,
             NetworkHttpMessageHandler = _options.NetworkHttpMessageHandler,
-            CampusSelfServiceOptions = _options.CampusSelfServiceOptions,
-            CampusSelfServiceClientFactory = _options.CampusSelfServiceClientFactory,
             NetworkCommandExecutor = _options.NetworkCommandExecutor,
             DesktopWindowController = _options.DesktopWindowController,
             DesktopStartupRegistrar = _options.DesktopStartupRegistrar,

@@ -151,6 +151,15 @@ describe('local cache rehydration', () => {
 })
 
 describe('quiet sync status', () => {
+  it('keeps timeout diagnostics separate from the user-facing failure', () => {
+    const diagnostics = '传统教务请求超时。阶段=jw_main, timeout=15s, GET example.test/首页'
+    expect(scheduleJobNotice(job({ last_error: diagnostics }).schedule)).toMatchObject({
+      label: '自动更新失败', detail: '教务响应超时，已保留本地课表', diagnostics,
+    })
+  })
+  it('does not present an old failure as current when the status read is unavailable', () => {
+    expect(scheduleJobNotice(job({ last_error: '旧错误' }).schedule, '无法读取')).toMatchObject({ label: '更新状态不可用', detail: '无法读取' })
+  })
   it('prioritizes reconnection, reports failures, and clears notice on a later healthy result', () => {
     expect(scheduleJobNotice(job({ requires_login: true, last_error: '登录过期' }).schedule)).toMatchObject({ label: '需连接教务', requiresLogin: true })
     expect(scheduleJobNotice(job({ last_error: '学校暂不可用' }).schedule)).toMatchObject({ label: '自动更新失败' })

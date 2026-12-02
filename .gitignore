@@ -44,5 +44,8 @@ xke.campus-self-service.json
 !.env.example
 !.env.template
 
+# Optional standalone campus ePortal drop-in kept outside public git
+/components/campus-eportal/
+
 # Dependency caches are never source artifacts
 **/node_modules/

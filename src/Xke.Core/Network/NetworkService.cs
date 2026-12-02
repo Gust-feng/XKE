@@ -1,9 +1,11 @@
 using AngleSharp.Html.Parser;
 using System.Net;
+using System.Net.Sockets;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Xke.Contracts.Enums;
 using Xke.Contracts.Models;
+using Xke.Contracts.Network;
 using Xke.Contracts.Requests;
 using Xke.Contracts.Responses;
 using Xke.Core.Auth;
@@ -14,6 +16,11 @@ namespace Xke.Core.Network;
 public sealed class NetworkService : INetworkMaintenance, IDisposable
 {
     private static readonly string[] ProviderKeys = ["campus", "telecom", "unicom", "mobile"];
+    private static readonly (string Host, int Port)[] TcpFallbackEndpoints =
+    [
+        ("223.5.5.5", 443),
+        ("183.60.118.213", 443),
+    ];
     private static readonly Regex IpConfigHeaderPattern = new(@"^(?<prefix>.*?(?:adapter|适配器))\s+(?<name>[^:]+):\s*$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private readonly SemaphoreSlim _maintenanceGate = new(1, 1);
@@ -21,26 +28,44 @@ public sealed class NetworkService : INetworkMaintenance, IDisposable
     private readonly HttpClient _httpClient;
     private readonly INetworkCommandExecutor _commandExecutor;
     private readonly Func<string?>? _activeSession;
+    private readonly ICampusEportalExtension? _eportal;
+    private readonly Func<string, int, CancellationToken, Task<bool>> _tcpProbe;
+    private readonly object _observationLock = new();
+    private (string Session, bool Connected)? _observation;
 
-    public NetworkService(XkeDataRoot dataRoot, HttpClient httpClient, INetworkCommandExecutor commandExecutor, Func<string?>? activeSession = null)
+    public (string Session, bool Connected)? LastConnectionObservation
+    {
+        get { lock (_observationLock) return _observation; }
+    }
+
+    private void ObserveConnection(string sessionId, NetworkStatusPayload status)
+    {
+        lock (_observationLock)
+        {
+            _observation = (sessionId, status.CampusConnected && status.InternetConnected);
+        }
+    }
+
+    public NetworkService(
+        XkeDataRoot dataRoot,
+        HttpClient httpClient,
+        INetworkCommandExecutor commandExecutor,
+        Func<string?>? activeSession = null,
+        ICampusEportalExtension? eportal = null,
+        Func<string, int, CancellationToken, Task<bool>>? tcpFallbackProbe = null)
     {
         _dataRoot = dataRoot;
         _httpClient = httpClient;
         _commandExecutor = commandExecutor;
         _activeSession = activeSession;
+        _eportal = eportal;
+        _tcpProbe = tcpFallbackProbe ?? DefaultTcpProbeAsync;
     }
 
     public (string Message, NetworkConfigPayload Payload) GetConfig(string sessionId)
     {
         var context = LoadContext(sessionId);
-        var credentials = BuildCredentialBundle(context.StudentStore);
-        return (
-            "校园网配置已加载",
-            new NetworkConfigPayload(
-                Settings: context.Settings.Network,
-                Credentials: credentials,
-                CampusAccount: credentials["campus"].Account,
-                StorageDir: context.StudentStore.RelativeDirectory()));
+        return ("校园网配置已加载", BuildConfigPayload(context));
     }
 
     public (string Message, NetworkConfigPayload Payload) SaveConfig(
@@ -50,20 +75,44 @@ public sealed class NetworkService : INetworkMaintenance, IDisposable
         var context = LoadContext(sessionId);
         if (request.HeartbeatIntervalMinutes is < 1 or > 1440)
             throw new NetworkException(400, "心跳间隔须为1到1440分钟");
+
+        if (_eportal is not null)
+        {
+            if (request.Gateway is not null && !_eportal.IsValidGateway(request.Gateway))
+                throw new NetworkException(400, "网关地址格式无效");
+
+            if (request.MacOverride is not null && !string.IsNullOrWhiteSpace(request.MacOverride)
+                && _eportal.CleanMac(request.MacOverride).Length != 12)
+                throw new NetworkException(400, "MAC 地址需为 12 位十六进制字符");
+        }
+
         var updatedSettings = AuthSettingsCatalog.Apply(
             context.Settings,
             new PreferencesRequest { Network = request });
         context.StudentStore.SavePreferences(updatedSettings);
         SaveProviderCredentials(context.StudentStore, request);
 
-        var credentials = BuildCredentialBundle(context.StudentStore);
-        return (
-            "校园网配置已保存",
-            new NetworkConfigPayload(
-                Settings: updatedSettings.Network,
-                Credentials: credentials,
-                CampusAccount: credentials["campus"].Account,
-                StorageDir: context.StudentStore.RelativeDirectory()));
+        if (_eportal is not null && (request.EportalEnabled.HasValue || request.AccountsText is not null || request.Gateway is not null || request.MacOverride is not null))
+        {
+            var currentPool = context.StudentStore.NetworkCredentials().LoadEportalPool() ?? new StoredEportalPoolDocument();
+            var nextMac = request.MacOverride is null
+                ? currentPool.MacOverride
+                : string.IsNullOrWhiteSpace(request.MacOverride) ? string.Empty : _eportal.CleanMac(request.MacOverride);
+            context.StudentStore.NetworkCredentials().SaveEportalPool(new StoredEportalPoolDocument
+            {
+                Enabled = request.EportalEnabled ?? currentPool.Enabled,
+                AccountsText = request.AccountsText ?? currentPool.AccountsText,
+                Gateway = request.Gateway?.Trim() ?? currentPool.Gateway,
+                MacOverride = nextMac,
+                LastOkAccount = currentPool.LastOkAccount,
+                LastConnectedIp = currentPool.LastConnectedIp,
+                LastConnectedMac = currentPool.LastConnectedMac,
+                UpdatedAt = DateTimeOffset.Now.ToString("O"),
+            });
+        }
+
+        var refreshed = LoadContext(sessionId);
+        return ("校园网配置已保存", BuildConfigPayload(refreshed));
     }
 
     public async Task<(string Message, NetworkStatusPayload Payload)> GetStatusAsync(
@@ -71,8 +120,58 @@ public sealed class NetworkService : INetworkMaintenance, IDisposable
         CancellationToken cancellationToken = default)
     {
         var context = LoadContext(sessionId);
-        var status = await DetectStatusAsync(context.Settings.Network, cancellationToken).ConfigureAwait(false);
+        var status = await DetectStatusAsync(context, cancellationToken).ConfigureAwait(false);
+        ObserveConnection(sessionId, status);
         return ("校园网状态已刷新", status);
+    }
+
+    public async Task<(string Message, NetworkStatusPayload Payload)> DisconnectAsync(
+        string sessionId,
+        CancellationToken cancellationToken = default)
+    {
+        await _maintenanceGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var context = LoadContext(sessionId);
+            var pool = context.StudentStore.NetworkCredentials().LoadEportalPool() ?? new StoredEportalPoolDocument();
+            if (_eportal is null || !pool.Enabled)
+                throw new NetworkException(501, "当前认证模式暂不支持断开校园网");
+
+            var before = await DetectStatusAsync(context, cancellationToken).ConfigureAwait(false);
+            var localIp = !string.IsNullOrWhiteSpace(pool.LastConnectedIp) ? pool.LastConnectedIp : ResolveLocalIp(before);
+            var account = !string.IsNullOrWhiteSpace(pool.LastOkAccount)
+                ? pool.LastOkAccount
+                : Text(before.Portal.GetValueOrDefault("online_user"));
+
+            if (string.IsNullOrWhiteSpace(account) || string.IsNullOrWhiteSpace(localIp))
+                throw new NetworkException(400, "当前未记录可注销的校园网会话");
+
+            await _eportal.DisconnectAsync(new EportalDisconnectContext(
+                pool.Gateway, context.Settings.Network.PortalUrl, localIp, account, SendHttpForExtensionAsync), cancellationToken).ConfigureAwait(false);
+
+            context.StudentStore.NetworkCredentials().SaveEportalPool(new StoredEportalPoolDocument
+            {
+                Enabled = pool.Enabled,
+                AccountsText = pool.AccountsText,
+                Gateway = pool.Gateway,
+                MacOverride = pool.MacOverride,
+                LastOkAccount = pool.LastOkAccount,
+                LastConnectedIp = string.Empty,
+                LastConnectedMac = string.Empty,
+                UpdatedAt = DateTimeOffset.Now.ToString("O"),
+            });
+
+            var refreshed = LoadContext(sessionId);
+            var status = await DetectStatusAsync(refreshed, cancellationToken).ConfigureAwait(false);
+            var msg = status.InternetConnected ? "已发送注销请求，请刷新确认" : "校园网已断开";
+            var finalStatus = status with { Action = "disconnect", Message = msg };
+            ObserveConnection(sessionId, finalStatus);
+            return (msg, finalStatus);
+        }
+        finally
+        {
+            _maintenanceGate.Release();
+        }
     }
 
     public Task<(string Message, NetworkStatusPayload Payload)> MaintainAsync(
@@ -87,7 +186,12 @@ public sealed class NetworkService : INetworkMaintenance, IDisposable
         string sessionId, NetworkActionRequest request, bool background, CancellationToken cancellationToken)
     {
         await _maintenanceGate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try { return await MaintainCoreAsync(sessionId, request, background, cancellationToken).ConfigureAwait(false); }
+        try
+        {
+            var result = await MaintainCoreAsync(sessionId, request, background, cancellationToken).ConfigureAwait(false);
+            ObserveConnection(sessionId, result.Payload);
+            return result;
+        }
         finally { _maintenanceGate.Release(); }
     }
 
@@ -117,7 +221,7 @@ public sealed class NetworkService : INetworkMaintenance, IDisposable
             }
         }
         Validate();
-        var status = await DetectStatusAsync(settings, cancellationToken).ConfigureAwait(false);
+        var status = await DetectStatusAsync(context, cancellationToken).ConfigureAwait(false);
         Validate();
         status = WithMaintainFields(status, provider, "none", [], string.Empty);
         if (!status.CampusConnected)
@@ -134,6 +238,13 @@ public sealed class NetworkService : INetworkMaintenance, IDisposable
             RecordNetworkAuth(context.StudentStore, provider, context.Session.User, true, status, [], message);
             return (message, status);
         }
+
+        var pool = context.StudentStore.NetworkCredentials().LoadEportalPool() ?? new StoredEportalPoolDocument();
+        if (_eportal is not null && pool.Enabled)
+        {
+            return await MaintainWithEportalAsync(context, settings, provider, pool, revision, sessionId, background, cancellationToken).ConfigureAwait(false);
+        }
+
         var credentials = ResolveLoginCredentials(context, provider);
         var attempts = new List<Dictionary<string, object?>>();
         var failedMessage = "认证已提交，但外网仍不可用";
@@ -159,7 +270,7 @@ public sealed class NetworkService : INetworkMaintenance, IDisposable
                 continue;
             }
             // One final snapshot is the only success authority. Do not label a failed snapshot as restored.
-            status = await DetectStatusAsync(settings, cancellationToken).ConfigureAwait(false);
+            status = await DetectStatusAsync(context, cancellationToken).ConfigureAwait(false);
             Validate(credentials);
             if (status.CampusConnected && status.InternetConnected)
             {
@@ -176,15 +287,136 @@ public sealed class NetworkService : INetworkMaintenance, IDisposable
         return (failedMessage, status);
     }
 
-    private static string ConfigurationRevision(NetworkContext context, bool background)
+    private async Task<(string Message, NetworkStatusPayload Payload)> MaintainWithEportalAsync(
+        NetworkContext context,
+        NetworkSettingsDocument settings,
+        string provider,
+        StoredEportalPoolDocument pool,
+        string revision,
+        string sessionId,
+        bool background,
+        CancellationToken cancellationToken)
+    {
+        var ext = _eportal!;
+        void ValidatePool()
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var current = LoadContext(sessionId);
+            if (background && _activeSession is not null && _activeSession() != sessionId
+                || current.StudentStore.StudentId != context.StudentStore.StudentId
+                || background && !current.Settings.Network.HeartbeatEnabled
+                || ConfigurationRevision(current, background) != revision)
+                throw new NetworkException(409, "网络设置已变更，本次维护已取消");
+        }
+
+        var accounts = ext.ParseAccountPool(pool.AccountsText);
+        if (accounts.Count == 0)
+            throw new NetworkException(400, "请先在连接设置中添加至少一个 ePortal 账号");
+
+        var snapshot = await DetectStatusAsync(context, cancellationToken).ConfigureAwait(false);
+        var localIp = ResolveLocalIp(snapshot);
+        if (string.IsNullOrWhiteSpace(localIp))
+            throw new NetworkException(400, "未获取到本机校园网 IP，请检查网络连接");
+
+        NetworkStatusPayload? finalStatus = null;
+        var result = await ext.ConnectAsync(
+            new EportalConnectContext(
+                Gateway: pool.Gateway,
+                PortalUrl: settings.PortalUrl,
+                LocalIp: localIp,
+                AccountsText: pool.AccountsText,
+                MacOverride: pool.MacOverride,
+                LastOkAccount: pool.LastOkAccount,
+                ProbeInternetAsync: async token =>
+                {
+                    finalStatus = await DetectStatusAsync(context, token).ConfigureAwait(false);
+                    return finalStatus.CampusConnected && finalStatus.InternetConnected;
+                },
+                HttpSendAsync: SendHttpForExtensionAsync,
+                ValidateBeforeRequest: ValidatePool),
+            cancellationToken).ConfigureAwait(false);
+
+        ValidatePool();
+        finalStatus ??= await DetectStatusAsync(context, cancellationToken).ConfigureAwait(false);
+        if (result.Connected && !string.IsNullOrWhiteSpace(result.SelectedAccount))
+        {
+            context.StudentStore.NetworkCredentials().SaveEportalPool(new StoredEportalPoolDocument
+            {
+                Enabled = pool.Enabled,
+                AccountsText = pool.AccountsText,
+                Gateway = pool.Gateway,
+                MacOverride = pool.MacOverride,
+                LastOkAccount = result.SelectedAccount,
+                LastConnectedIp = localIp,
+                LastConnectedMac = result.SelectedMac ?? string.Empty,
+                UpdatedAt = DateTimeOffset.Now.ToString("O"),
+            });
+
+            var refreshed = await DetectStatusAsync(LoadContext(sessionId), cancellationToken).ConfigureAwait(false);
+            refreshed = WithMaintainFields(refreshed, provider, "eportal", result.Attempts, result.Message) with
+            {
+                ConnectedAccount = ext.MaskAccount(result.SelectedAccount),
+                MacDisplay = ext.FormatMac(result.SelectedMac),
+                DisconnectSupported = true,
+            };
+            RecordNetworkAuth(context.StudentStore, provider, result.SelectedAccount, true, refreshed, result.Attempts, result.Message);
+            return (result.Message, refreshed);
+        }
+
+        var failed = WithMaintainFields(finalStatus, provider, "eportal", result.Attempts, result.Message) with { OperationError = result.Message };
+        RecordNetworkAuth(context.StudentStore, provider, accounts[0], false, failed, result.Attempts, result.Message);
+        return (result.Message, failed);
+    }
+
+    private NetworkConfigPayload BuildConfigPayload(NetworkContext context)
+    {
+        var store = context.StudentStore.NetworkCredentials();
+        var credentials = BuildCredentialBundle(context.StudentStore);
+        var pool = store.LoadEportalPool() ?? new StoredEportalPoolDocument();
+        var available = _eportal is not null;
+        var enabled = available && pool.Enabled;
+
+        return new NetworkConfigPayload(
+            Settings: context.Settings.Network,
+            Credentials: credentials,
+            CampusAccount: credentials["campus"].Account,
+            StorageDir: context.StudentStore.RelativeDirectory(),
+            EportalAvailable: available,
+            EportalEnabled: enabled,
+            AccountsText: available ? pool.AccountsText : string.Empty,
+            Gateway: available ? pool.Gateway : string.Empty,
+            MacOverride: available ? pool.MacOverride : string.Empty,
+            LastOkAccount: available ? _eportal!.MaskAccount(pool.LastOkAccount) : string.Empty);
+    }
+
+    private async Task<(int StatusCode, string Body)> SendHttpForExtensionAsync(string url, HttpMethod method, CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(method, url);
+        request.Headers.TryAddWithoutValidation("User-Agent", "CampusGI/2.0");
+        using var response = await SendAsync(request, TimeSpan.FromSeconds(8), cancellationToken).ConfigureAwait(false);
+        var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+        return ((int)response.StatusCode, body);
+    }
+
+    private static string ResolveLocalIp(NetworkStatusPayload status)
+    {
+        var portalIp = Text(status.Portal.GetValueOrDefault("local_ip"));
+        if (!string.IsNullOrWhiteSpace(portalIp)) return portalIp;
+        return Text(status.Interface.GetValueOrDefault("ipv4"));
+    }
+
+    private string ConfigurationRevision(NetworkContext context, bool background)
     {
         var settings = context.Settings.Network;
+        var credStore = context.StudentStore.NetworkCredentials();
         return JsonSerializer.Serialize(new
         {
             settings.Provider, settings.PortalUrl, settings.ConnectivityCheckUrls,
             Enabled = background && settings.HeartbeatEnabled,
             Interval = background ? settings.HeartbeatIntervalMinutes : 0,
-            Credentials = context.StudentStore.NetworkCredentials().GetRevision(settings.Provider),
+            EportalLoaded = _eportal is not null,
+            EportalPool = _eportal is not null ? credStore.GetEportalPoolRevision() : string.Empty,
+            Credentials = credStore.GetRevision(settings.Provider),
         });
     }
 
@@ -251,7 +483,8 @@ public sealed class NetworkService : INetworkMaintenance, IDisposable
                 {
                     ((List<string>)current[key]!).Add(value);
                 }
-                else
+                else if (key is not "ipv4" and not "subnet_mask"
+                    || string.IsNullOrWhiteSpace(Text(current.GetValueOrDefault(key))))
                 {
                     current[key] = value;
                 }
@@ -268,16 +501,25 @@ public sealed class NetworkService : INetworkMaintenance, IDisposable
         return adapters;
     }
 
-    private async Task<NetworkStatusPayload> DetectStatusAsync(NetworkSettingsDocument settings, CancellationToken cancellationToken)
+    private async Task<NetworkStatusPayload> DetectStatusAsync(NetworkContext context, CancellationToken cancellationToken)
     {
-        var campusConnected = await PingPortalAsync(settings, cancellationToken).ConfigureAwait(false);
+        var settings = context.Settings.Network;
+        var credStore = context.StudentStore.NetworkCredentials();
+        var pool = credStore.LoadEportalPool() ?? new StoredEportalPoolDocument();
+        var eportalAvailable = _eportal is not null;
+        var eportalEnabled = eportalAvailable && pool.Enabled;
+        var gatewayUri = eportalEnabled
+            ? (_eportal!.ResolveGatewayUri(pool.Gateway, settings.PortalUrl) ?? new Uri(settings.PortalUrl))
+            : new Uri(settings.PortalUrl);
+
+        var campusConnected = await PingPortalAsync(gatewayUri, cancellationToken).ConfigureAwait(false);
         var portal = campusConnected
-            ? await FetchPortalSnapshotAsync(settings, cancellationToken).ConfigureAwait(false)
+            ? await FetchPortalSnapshotAsync(gatewayUri, cancellationToken).ConfigureAwait(false)
             : BuildEmptyPortal();
         var localIp = Text(portal.GetValueOrDefault("local_ip"));
         var networkInterface = await LoadLocalNetworkSnapshotAsync(localIp, cancellationToken).ConfigureAwait(false);
         var external = campusConnected
-            ? await CheckExternalConnectivityAsync(settings, cancellationToken).ConfigureAwait(false)
+            ? await CheckExternalConnectivityAsync(settings, gatewayUri, enableTcpFallback: eportalEnabled, cancellationToken).ConfigureAwait(false)
             : new Dictionary<string, object?>(StringComparer.Ordinal)
             {
                 ["connected"] = false,
@@ -287,12 +529,29 @@ public sealed class NetworkService : INetworkMaintenance, IDisposable
             };
 
         var internetConnected = external.GetValueOrDefault("connected") is true;
+        var hasEportalAccounts = eportalAvailable && _eportal!.ParseAccountPool(pool.AccountsText).Count > 0;
+        var connectedAccount = string.Empty;
+        var macDisplay = string.Empty;
+        if (eportalEnabled)
+        {
+            var portalUser = Text(portal.GetValueOrDefault("online_user"));
+            connectedAccount = !string.IsNullOrWhiteSpace(portalUser)
+                ? _eportal!.MaskAccount(portalUser)
+                : internetConnected ? _eportal!.MaskAccount(pool.LastOkAccount) : string.Empty;
+            macDisplay = !string.IsNullOrWhiteSpace(pool.LastConnectedMac)
+                ? _eportal!.FormatMac(pool.LastConnectedMac)
+                : _eportal!.CleanMac(pool.MacOverride) is { Length: 12 } ov
+                    ? _eportal!.FormatMac(ov)
+                    : "随机生成";
+        }
+        var disconnectSupported = eportalEnabled && internetConnected && (!string.IsNullOrWhiteSpace(pool.LastOkAccount) || !string.IsNullOrWhiteSpace(Text(portal.GetValueOrDefault("online_user"))));
+
         return new NetworkStatusPayload(
             CheckedAt: DateTimeOffset.Now.ToString("O"),
             CampusConnected: campusConnected,
             InternetConnected: internetConnected,
             NeedsHeartbeat: campusConnected && !internetConnected,
-            PortalHost: new Uri(settings.PortalUrl).Host,
+            PortalHost: gatewayUri.Host,
             Portal: portal,
             Interface: networkInterface,
             External: external,
@@ -301,16 +560,22 @@ public sealed class NetworkService : INetworkMaintenance, IDisposable
             ProviderLabel: ProviderLabel(settings.Provider),
             Action: "none",
             Attempts: [],
-            Message: string.Empty);
+            Message: string.Empty,
+            EportalAvailable: eportalAvailable,
+            EportalEnabled: eportalEnabled,
+            HasEportalAccounts: hasEportalAccounts,
+            ConnectedAccount: connectedAccount,
+            MacDisplay: macDisplay,
+            DisconnectSupported: disconnectSupported);
     }
 
-    private async Task<bool> PingPortalAsync(NetworkSettingsDocument settings, CancellationToken cancellationToken)
+    private async Task<bool> PingPortalAsync(Uri gatewayUri, CancellationToken cancellationToken)
     {
         try
         {
             var ping = await _commandExecutor.RunAsync(
                 "ping",
-                ["-n", "1", "-w", "1200", new Uri(settings.PortalUrl).Host],
+                ["-n", "1", "-w", "1200", gatewayUri.Host],
                 TimeSpan.FromSeconds(3),
                 cancellationToken).ConfigureAwait(false);
             if (ping.ExitCode == 0)
@@ -326,7 +591,7 @@ public sealed class NetworkService : INetworkMaintenance, IDisposable
 
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Get, settings.PortalUrl);
+            using var request = new HttpRequestMessage(HttpMethod.Get, gatewayUri);
             using var response = await SendAsync(request, TimeSpan.FromSeconds(2), cancellationToken).ConfigureAwait(false);
             return response.IsSuccessStatusCode || response.StatusCode is HttpStatusCode.Redirect or HttpStatusCode.Found;
         }
@@ -337,11 +602,11 @@ public sealed class NetworkService : INetworkMaintenance, IDisposable
         }
     }
 
-    private async Task<Dictionary<string, object?>> FetchPortalSnapshotAsync(NetworkSettingsDocument settings, CancellationToken cancellationToken)
+    private async Task<Dictionary<string, object?>> FetchPortalSnapshotAsync(Uri gatewayUri, CancellationToken cancellationToken)
     {
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Get, settings.PortalUrl);
+            using var request = new HttpRequestMessage(HttpMethod.Get, gatewayUri);
             using var response = await SendAsync(request, TimeSpan.FromSeconds(4), cancellationToken).ConfigureAwait(false);
             var text = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
             return new Dictionary<string, object?>(StringComparer.Ordinal)
@@ -363,19 +628,26 @@ public sealed class NetworkService : INetworkMaintenance, IDisposable
         }
     }
 
-    private async Task<Dictionary<string, object?>> CheckExternalConnectivityAsync(NetworkSettingsDocument settings, CancellationToken cancellationToken)
+    private async Task<Dictionary<string, object?>> CheckExternalConnectivityAsync(
+        NetworkSettingsDocument settings,
+        Uri gatewayUri,
+        bool enableTcpFallback,
+        CancellationToken cancellationToken)
     {
         var lastError = string.Empty;
+        var reachedAnyHttp = false;
         foreach (var url in settings.ConnectivityCheckUrls)
         {
             try
             {
                 using var request = new HttpRequestMessage(HttpMethod.Get, url);
                 using var response = await SendAsync(request, TimeSpan.FromSeconds(4), cancellationToken).ConfigureAwait(false);
+                reachedAnyHttp = true;
                 var text = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
                 var target = new Uri(url);
                 var finalUri = response.RequestMessage?.RequestUri ?? target;
                 if (!string.Equals(finalUri.Host, target.Host, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(finalUri.Host, gatewayUri.Host, StringComparison.OrdinalIgnoreCase)
                     || string.Equals(finalUri.Host, new Uri(settings.PortalUrl).Host, StringComparison.OrdinalIgnoreCase)
                     || text.Contains("Dr.COM", StringComparison.OrdinalIgnoreCase)
                     || text.Contains("注销页", StringComparison.Ordinal)
@@ -405,6 +677,21 @@ public sealed class NetworkService : INetworkMaintenance, IDisposable
             }
         }
 
+        if (enableTcpFallback && !reachedAnyHttp)
+        {
+            foreach (var (host, port) in TcpFallbackEndpoints)
+            {
+                if (await _tcpProbe(host, port, cancellationToken).ConfigureAwait(false))
+                {
+                    return new Dictionary<string, object?>(StringComparer.Ordinal)
+                    {
+                        ["connected"] = true, ["checked_url"] = $"tcp://{host}:{port}",
+                        ["status_code"] = 0, ["detail"] = "外网端口可达",
+                    };
+                }
+            }
+        }
+
         return new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["connected"] = false,
@@ -412,6 +699,23 @@ public sealed class NetworkService : INetworkMaintenance, IDisposable
             ["status_code"] = 0,
             ["detail"] = string.IsNullOrWhiteSpace(lastError) ? "外网访问失败" : lastError,
         };
+    }
+
+    private static async Task<bool> DefaultTcpProbeAsync(string host, int port, CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeoutCts.CancelAfter(TimeSpan.FromMilliseconds(3500));
+            using var client = new TcpClient();
+            await client.ConnectAsync(host, port, timeoutCts.Token).ConfigureAwait(false);
+            return client.Connected;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch
+        {
+            return false;
+        }
     }
 
     private static bool IsAuthenticationPage(string text, Uri target)

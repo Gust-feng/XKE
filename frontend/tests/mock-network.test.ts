@@ -22,4 +22,17 @@ describe('explicit preview network configuration', () => {
     const changed = await mockApi.saveNetworkConfig({ campus_account: 'after' })
     expect(changed.credentials.campus).toEqual({ account: 'after', password: '' })
   })
+  it('saves optional eportal pool settings without shipping built-in accounts', async () => {
+    const initial = await mockApi.getNetworkConfig()
+    expect(initial.accounts_text ?? '').toBe('')
+    const saved = await mockApi.saveNetworkConfig({
+      eportal_enabled: true,
+      accounts_text: '18000000001\n18000000002',
+      gateway: 'http://10.1.99.100:801/eportal/portal',
+      mac_override: '02:aa:bb:cc:dd:ee',
+    })
+    expect(saved.eportal_enabled).toBe(true)
+    expect(saved.accounts_text).toBe('18000000001\n18000000002')
+    expect(saved.mac_override).toBe('02:aa:bb:cc:dd:ee')
+  })
 })

@@ -129,11 +129,19 @@ describe('final connection card controls', () => {
     expect(css).toMatch(/\.one-network-pop \.one-pop-in\s*\{[^}]*flex-direction: column;[^}]*overflow: hidden/s)
     expect(css).toContain('width: min(560px, calc(100vw - 48px))')
   })
-  it('has no inactive rail entry or intermediate account-footer styling', () => {
+  it('keeps the network rail action row and balanced two-column settings layout', () => {
+    expect(css).toContain('.one-nr-action')
     expect(css).not.toContain('.one-nr-cfg')
     expect(css).not.toContain('.one-nr-config')
     expect(css).not.toContain('.st-id')
-    expect(css).toContain('.st-c { grid-column: 9 / span 4; grid-row: 1; }')
+    expect(css).toContain('.st-a { grid-column: 1 / span 5; grid-row: 1; }')
+    expect(css).toContain('.st-b { grid-column: 7 / span 6; grid-row: 1; }')
+    expect(css).toContain('.st-refresh-sub')
+  })
+  it('keeps the network config trigger light on hover and forces a paper popup surface', () => {
+    const pop = readFileSync(new URL('../src/editions/one/NetworkConfigPop.tsx', import.meta.url), 'utf8')
+    expect(css).not.toMatch(/\.one-nr-action:hover\s*\{[^}]*background:\s*var\(--ink\)/s)
+    expect(pop).toContain('surface="paper"')
   })
 })
 

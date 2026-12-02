@@ -9,11 +9,6 @@ public static partial class XkeWebHostApplication
     private static void MapNetworkRoutes(WebApplication app)
     {
         var network = app.MapGroup("/api/network");
-        network.MapGet("/summary", async (CampusSelfServiceSummaryService summaries, HttpContext context) =>
-        {
-            var summary = await summaries.GetSummaryAsync(ResolveSessionId(context), context.RequestAborted);
-            return Ok(summary.Message, summary);
-        });
         network.MapGet("/maintenance", (NetworkService networkService, NetworkMaintenanceScheduler scheduler, HttpContext context) =>
         {
             networkService.GetConfig(ResolveSessionId(context));
@@ -45,6 +40,13 @@ public static partial class XkeWebHostApplication
         {
             var sessionId = ResolveSessionId(context);
             var result = await networkService.MaintainAsync(sessionId, request, context.RequestAborted);
+            return Ok(result.Message, result.Payload);
+        });
+
+        network.MapPost("/disconnect", async (NetworkService networkService, HttpContext context) =>
+        {
+            var sessionId = ResolveSessionId(context);
+            var result = await networkService.DisconnectAsync(sessionId, context.RequestAborted);
             return Ok(result.Message, result.Payload);
         });
     }

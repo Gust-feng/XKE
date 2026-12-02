@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using Xke.Contracts.Network;
 using Xke.Core.Auth.Jw;
 using Xke.Core.Desktop;
 using Xke.Core.Network;
@@ -92,7 +93,8 @@ internal static class WebHostTestServer
         INetworkCommandExecutor? networkCommandExecutor = null,
         IDesktopWindowController? desktopWindowController = null,
         IDesktopStartupRegistrar? desktopStartupRegistrar = null,
-        Func<string, string, DirectJwLoginProtocol>? jwLoginProtocolFactory = null)
+        Func<string, string, DirectJwLoginProtocol>? jwLoginProtocolFactory = null,
+        ICampusEportalExtension? eportalExtension = null)
     {
         return await StartAsync(
             webRoot.RootPath,
@@ -103,7 +105,8 @@ internal static class WebHostTestServer
             networkCommandExecutor,
             desktopWindowController,
             desktopStartupRegistrar,
-            jwLoginProtocolFactory);
+            jwLoginProtocolFactory,
+            eportalExtension);
     }
 
     public static async Task<StartedWebHost> StartAsync(
@@ -115,7 +118,8 @@ internal static class WebHostTestServer
         INetworkCommandExecutor? networkCommandExecutor = null,
         IDesktopWindowController? desktopWindowController = null,
         IDesktopStartupRegistrar? desktopStartupRegistrar = null,
-        Func<string, string, DirectJwLoginProtocol>? jwLoginProtocolFactory = null)
+        Func<string, string, DirectJwLoginProtocol>? jwLoginProtocolFactory = null,
+        ICampusEportalExtension? eportalExtension = null)
     {
         var ownedDataRoot = dataRoot is null ? new TemporaryDirectory() : null;
         var service = new XkeWebHostService(new XkeWebHostOptions
@@ -134,6 +138,7 @@ internal static class WebHostTestServer
             NetworkCommandExecutor = networkCommandExecutor,
             DesktopWindowController = desktopWindowController,
             DesktopStartupRegistrar = desktopStartupRegistrar,
+            EportalExtension = eportalExtension,
             Urls = new[] { "http://127.0.0.1:0" },
         });
         try { return new StartedWebHost(service, await service.StartAsync(), ownedDataRoot); }

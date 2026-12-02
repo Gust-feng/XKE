@@ -86,7 +86,8 @@ public static partial class XkeWebHostApplication
         builder.Services.AddSingleton<IScheduleRefresh>(services => services.GetRequiredService<ScheduleService>());
         builder.Services.AddSingleton(services => new ScheduleRefreshScheduler(
             services.GetRequiredService<IScheduleRefresh>(), services.GetRequiredService<TimeProvider>(),
-            session => services.GetRequiredService<TraditionalJwSessionRuntimeStore>().TryGet(session, out _)));
+            session => services.GetRequiredService<TraditionalJwSessionRuntimeStore>().TryGet(session, out _),
+            services.GetRequiredService<ScheduleService>().RefreshFeedback));
         builder.Services.AddSingleton(services => new LessonReminderScheduler(
             services.GetRequiredService<XkeDataRoot>(), services.GetRequiredService<TimeProvider>(),
             services.GetRequiredService<IDesktopNotifier>(), () => services.GetRequiredService<AuthService>().ActiveSessionId));
@@ -94,14 +95,16 @@ public static partial class XkeWebHostApplication
         {
             var auth = services.GetRequiredService<AuthService>();
             return new NetworkService(services.GetRequiredService<XkeDataRoot>(), services.GetRequiredService<HttpClient>(),
-                services.GetRequiredService<INetworkCommandExecutor>(), () => auth.ActiveSessionId);
+                services.GetRequiredService<INetworkCommandExecutor>(), () => auth.ActiveSessionId, hostOptions.EportalExtension);
         });
-        builder.Services.AddSingleton(hostOptions.CampusSelfServiceOptions ?? CampusSelfServiceOptions.Load(dotNetRoot));
-        builder.Services.AddSingleton(services => new CampusSelfServiceSummaryService(
-            services.GetRequiredService<XkeDataRoot>(),
-            services.GetRequiredService<CampusSelfServiceOptions>(),
-            services.GetRequiredService<TimeProvider>(),
-            hostOptions.CampusSelfServiceClientFactory));
+        if (hostOptions.BandwidthClient is not null)
+            builder.Services.AddSingleton(hostOptions.BandwidthClient);
+        else if (hostOptions.BandwidthComponent is not null)
+            builder.Services.AddSingleton<Xke.WebHost.Bandwidth.IBandwidthComponentClient>(_ => new Xke.WebHost.Bandwidth.BandwidthComponentClient(hostOptions.BandwidthComponent));
+        builder.Services.AddSingleton(services => new Xke.WebHost.Bandwidth.BandwidthBridge(
+            services.GetRequiredService<AuthService>(), services.GetRequiredService<NetworkService>(),
+            services.GetService<Xke.WebHost.Bandwidth.IBandwidthComponentClient>()));
+        builder.Services.AddHostedService(services => services.GetRequiredService<Xke.WebHost.Bandwidth.BandwidthBridge>());
         builder.Services.AddSingleton<INetworkMaintenance>(services => services.GetRequiredService<NetworkService>());
         builder.Services.AddSingleton<TimeProvider>(TimeProvider.System);
         builder.Services.AddSingleton<NetworkMaintenanceScheduler>();
@@ -244,6 +247,7 @@ public static partial class XkeWebHostApplication
         MapAuthRoutes(app);
         MapScheduleRoutes(app);
         MapNetworkRoutes(app);
+        MapBandwidthRoutes(app);
 
         app.MapFallback(async (HttpContext context, XkeResolvedPaths paths) =>
         {

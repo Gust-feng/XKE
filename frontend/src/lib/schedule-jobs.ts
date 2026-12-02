@@ -5,9 +5,13 @@ import { ApiError } from '../api/http'
 export type Jobs = Awaited<ReturnType<Api['getJobs']>>
 
 export function scheduleJobNotice(job?: JobStateDto | null, error = '') {
-  if (job?.enabled && job.requires_login) return { label: '需连接教务', detail: job.last_error || '重新连接教务后继续更新', requiresLogin: true }
-  if (job?.enabled && job.last_error) return { label: '自动更新失败', detail: job.last_error, requiresLogin: false }
-  if (error) return { label: '更新状态不可用', detail: error, requiresLogin: false }
+  if (error) return { label: '更新状态不可用', detail: error, diagnostics: '', requiresLogin: false }
+  if (job?.enabled && job.requires_login) return { label: '需连接教务', detail: job.last_error || '重新连接教务后继续更新', diagnostics: '', requiresLogin: true }
+  if (job?.enabled && job.last_error) {
+    const timeout = job.last_error.startsWith('传统教务请求超时。')
+    return { label: '自动更新失败', detail: timeout ? '教务响应超时，已保留本地课表' : job.last_error,
+      diagnostics: timeout ? job.last_error : '', requiresLogin: false }
+  }
   return null
 }
 

@@ -11,10 +11,10 @@ import { auth, row, semester, week } from './fixtures'
 vi.hoisted(() => { vi.stubGlobal('__XKE_PREVIEW__', false) })
 const client = vi.hoisted(() => ({
   preview: true, bootstrap: vi.fn(), clearSession: vi.fn(), cancelAuth: vi.fn(), logout: vi.fn(),
-  getLocalSemester: vi.fn(), getSemester: vi.fn(), getSchedule: vi.fn(), syncSchedule: vi.fn(),
+  getLocalSemester: vi.fn(), getSemester: vi.fn(), getSchedule: vi.fn(), syncSchedule: vi.fn(), submitCaptcha: vi.fn(),
   getJobs: vi.fn(), getSettings: vi.fn(), updateSettings: vi.fn(), updateNickname: vi.fn(),
   getAppUpdate: vi.fn(), checkAppUpdate: vi.fn(), connect: vi.fn(),
-  getNetworkSummary: vi.fn(), getNetStatus: vi.fn(), getCaptchaRecognition: vi.fn(),
+  getNetStatus: vi.fn(), getCaptchaRecognition: vi.fn(),
 }))
 const motion = vi.hoisted(() => ({ create: vi.fn() }))
 vi.mock('../src/api', () => ({ api: client }))
@@ -25,6 +25,7 @@ import { ProfileName } from '../src/editions/one/ProfileName'
 import { SemesterField } from '../src/editions/one/SemesterField'
 import { SwissSettings } from '../src/editions/one/SwissSettings'
 import { OneLayout } from '../src/editions/one/OneLayout'
+import { TermCap } from '../src/editions/one/SwissWeek'
 
 let store: ReturnType<typeof useStore>
 let root: Root
@@ -60,7 +61,6 @@ beforeEach(() => {
   client.bootstrap.mockImplementation(async () => workspace)
   client.logout.mockResolvedValue(undefined)
   client.getCaptchaRecognition.mockResolvedValue({ supported: true, trusted: true, enabled: true, state: 'idle', attempt: 0, message: '' })
-  client.getNetworkSummary.mockResolvedValue({ configured: true, available: true, message: '', updated_at: null })
   client.getNetStatus.mockResolvedValue({ online: false, error: '', message: '未连接' })
   client.checkAppUpdate.mockResolvedValue({ current_version: '1.0.0', repository_url: 'https://github.com/Gust-feng/XKE', release_url: '', latest_version: null, status: 'up_to_date', progress: 0, error: '', checked_at: null })
   client.getSettings.mockImplementation(async () => workspace.settings)
@@ -237,32 +237,6 @@ describe('event-owned view and update feedback', () => {
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 450)) })
     expect(document.querySelector('.one-update-primary')?.textContent).toBe('检查更新')
   })
-  it('loads summaries on network entry and connectivity changes, not equivalent status refreshes', async () => {
-    await mount()
-    expect(client.getNetworkSummary).not.toHaveBeenCalled()
-    await act(async () => store.setView('net'))
-    expect(client.getNetworkSummary).toHaveBeenCalledOnce()
-    await act(async () => { await store.refreshNet() })
-    expect(client.getNetworkSummary).toHaveBeenCalledOnce()
-    client.getNetStatus.mockResolvedValueOnce({ online: true, error: '', message: '已连接' })
-    await act(async () => { await store.refreshNet() })
-    expect(client.getNetworkSummary).toHaveBeenCalledTimes(2)
-    await act(async () => store.setView('settings'))
-    await act(async () => store.setView('net'))
-    expect(client.getNetworkSummary).toHaveBeenCalledTimes(3)
-  })
-  it('loads an initial network-view summary after authentication and ignores a late result after logout', async () => {
-    history.replaceState(null, '', '/?v=net')
-    const pending = deferred<unknown>()
-    client.getNetworkSummary.mockReturnValueOnce(pending.promise)
-    await mount()
-    expect(client.getNetworkSummary).toHaveBeenCalledOnce()
-    expect(store.summaryBusy).toBe(true)
-    await act(async () => { await store.logout() })
-    await act(async () => pending.resolve({ configured: true, available: true, message: 'old response' }))
-    expect(store.networkSummary).toBeNull()
-    expect(store.summaryBusy).toBe(false)
-  })
   it('places week controls through the layout-owned slot and restores them after leaving the view', async () => {
     await mount(() => createElement(OneLayout))
     expect(container.querySelector('#one-slot .one-term')).not.toBeNull()
@@ -290,5 +264,108 @@ describe('CAPTCHA recognition setting', () => {
     expect(toggle.getAttribute('aria-checked')).toBe('false')
     expect(container.querySelector('.st-captcha-state')?.textContent).toBe('已关闭')
     expect(client.syncSchedule).not.toHaveBeenCalled()
+  })
+})
+
+describe('manual and background refresh feedback', () => {
+  const failedJobs = () => ({ network: { enabled: false, next_run_at: null, last_run_at: null, last_error: '' },
+    schedule: { enabled: true, next_run_at: '2026-12-02T08:00:00Z', last_run_at: '2026-12-01T08:00:00Z', requires_login: false, last_error: '学校连接超时' } })
+  const healthyJobs = () => ({ ...failedJobs(), schedule: { ...failedJobs().schedule, last_error: '' } })
+  async function readyToRefresh() {
+    client.preview = false
+    workspace.settings.autoRefresh = true
+    const full = adaptSemester(semester(), workspace.schedule)
+    client.getLocalSemester.mockResolvedValue(full)
+    client.getSemester.mockResolvedValue(full)
+    client.getSchedule.mockResolvedValue(workspace.schedule)
+    client.syncSchedule.mockResolvedValue(workspace.schedule)
+    client.getJobs.mockResolvedValue(failedJobs())
+    await mount()
+    expect(store.jobs?.schedule.last_error).toBe('学校连接超时')
+  }
+  it('shows one failure label and keeps technical timeout details collapsed', async () => {
+    await readyToRefresh()
+    const diagnostics = '传统教务请求超时。阶段=jw_main, timeout=15s, GET example.test/首页'
+    client.getJobs.mockResolvedValue({ ...failedJobs(), schedule: { ...failedJobs().schedule, last_error: diagnostics } })
+    await act(async () => { await store.refreshJobs() })
+    await mount(() => createElement(TermCap))
+    await act(async () => (container.querySelector('.one-cap-btn') as HTMLButtonElement).click())
+    expect(container.textContent?.match(/自动更新失败/g)).toHaveLength(1)
+    expect(container.querySelector('.one-sync-error > p')?.textContent).toBe('教务响应超时，已保留本地课表')
+    const details = container.querySelector('details')!
+    expect(details.open).toBe(false)
+    expect(details.textContent).toContain(diagnostics)
+  })
+  it('reads the reconciled backend status before announcing success', async () => {
+    await readyToRefresh()
+    const status = deferred<ReturnType<typeof healthyJobs>>()
+    client.getJobs.mockReturnValue(status.promise)
+    let sync!: Promise<void>
+    await act(async () => { sync = store.sync() })
+    expect(store.toast?.text).not.toBe('课表已更新')
+    await act(async () => { status.resolve(healthyJobs()); await sync })
+    expect(store.jobs?.schedule.last_error).toBe('')
+    expect(store.toast?.text).toBe('课表已更新')
+  })
+  it('does not let an old observer response restore the recovered error', async () => {
+    client.preview = false
+    workspace.settings.autoRefresh = true
+    const full = adaptSemester(semester(), workspace.schedule)
+    client.getLocalSemester.mockResolvedValue(full); client.getSemester.mockResolvedValue(full)
+    client.getSchedule.mockResolvedValue(workspace.schedule); client.syncSchedule.mockResolvedValue(workspace.schedule)
+    const old = deferred<ReturnType<typeof failedJobs>>()
+    client.getJobs.mockReturnValueOnce(old.promise).mockResolvedValue(healthyJobs())
+    await mount()
+    await act(async () => { await store.sync() })
+    expect(store.jobs?.schedule.last_error).toBe('')
+    await act(async () => old.resolve(failedJobs()))
+    expect(store.jobs?.schedule.last_error).toBe('')
+    expect(store.toast?.text).toBe('课表已更新')
+  })
+  it('keeps a partial week success explicit when the subsequent semester refresh fails', async () => {
+    await readyToRefresh()
+    client.getSemester.mockRejectedValueOnce(new ApiError(504, '学期请求超时'))
+    client.getJobs.mockResolvedValue(healthyJobs())
+    await act(async () => { await store.sync() })
+    expect(store.jobs?.schedule.last_error).toBe('')
+    expect(store.toast?.text).toBe('单周课表已更新，学期课表暂未更新')
+  })
+  it('does not dismiss a background error when the manual sync itself fails', async () => {
+    await readyToRefresh()
+    client.syncSchedule.mockRejectedValueOnce(new ApiError(504, '教务仍不可用'))
+    await act(async () => { await store.sync() })
+    expect(store.jobs?.schedule.last_error).toBe('学校连接超时')
+    expect(store.toast?.text).toBe('教务仍不可用')
+  })
+  it('reports unavailable status separately without treating a saved timetable as failed', async () => {
+    await readyToRefresh()
+    client.getJobs.mockRejectedValue(new ApiError(503, '状态读取失败'))
+    await act(async () => { await store.sync() })
+    expect(store.jobs).toBeNull()
+    expect(store.jobsError).toBe('状态读取失败')
+    expect(store.toast?.text).toBe('课表已更新')
+  })
+  it('discards a delayed recovery read and its success toast after logout', async () => {
+    await readyToRefresh()
+    const status = deferred<ReturnType<typeof healthyJobs>>()
+    client.getJobs.mockReturnValue(status.promise)
+    let sync!: Promise<void>
+    await act(async () => { sync = store.sync() })
+    await act(async () => { await store.logout() })
+    await act(async () => { status.resolve(healthyJobs()); await sync })
+    expect(store.jobs).toBeNull()
+    expect(store.toast).toBeNull()
+    expect(store.user).toBeNull()
+  })
+  it('also reconciles recovery after submitting a manual schedule CAPTCHA', async () => {
+    await readyToRefresh()
+    client.syncSchedule.mockResolvedValueOnce({ kind: 'captcha', purpose: 'schedule', challengeId: 'synthetic', image: '', expiresAt: Date.now() + 60_000 })
+    await act(async () => { await store.sync() })
+    client.submitCaptcha.mockResolvedValueOnce(workspace.schedule)
+    client.getJobs.mockResolvedValue(healthyJobs())
+    await act(async () => { await store.submitCaptcha('2468') })
+    expect(store.jobs?.schedule.last_error).toBe('')
+    expect(store.toast?.text).toBe('课表已更新')
+    expect(store.captcha).toBeNull()
   })
 })
