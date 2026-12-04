@@ -231,7 +231,7 @@ public sealed class BandwidthComponentClient : IBandwidthComponentClient
 
         if (string.Equals(command, "addresses-clean", StringComparison.Ordinal))
         {
-            if (managedOnNic.Length > 0)
+            if (managedOnNic.Length > 0 || nicIps.Length > 1)
             {
                 return null;
             }

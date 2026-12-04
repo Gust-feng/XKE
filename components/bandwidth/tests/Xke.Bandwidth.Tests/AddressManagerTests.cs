@@ -113,6 +113,14 @@ public sealed class AddressManagerTests
         Assert.Equal(["192.0.2.1", "192.0.2.3"], f.Platform.Entries.Select(e => e.Ip).ToArray());
         Assert.Equal("192.0.2.3", Assert.Single(f.Manager.Managed).Ip);
     }
+    [Fact] public void CleanRemovesOrphanSkipAsSourceAddressesEvenWhenManagedListIsEmpty() {
+        using var f = new Fixture();
+        f.Platform.Entries.Add(new("192.0.2.2", 24, true));
+        var result = f.Manager.Clean("test");
+        Assert.True(result.Ok);
+        Assert.Equal(["192.0.2.2"], result.Removed);
+        Assert.Single(f.Platform.Entries);
+    }
     private sealed class Fixture : IDisposable {
         private readonly string _root = Path.Combine(Path.GetTempPath(), "xke-bw-address-" + Guid.NewGuid().ToString("N"));
         public Platform Platform { get; } = new(); public AddressManager Manager { get; }

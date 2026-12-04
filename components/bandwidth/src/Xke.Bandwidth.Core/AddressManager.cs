@@ -91,21 +91,33 @@ public sealed class AddressManager(StateFiles files, IAddressPlatform platform)
         var absent = owned.Where(a => !current.Addresses.Any(b => b.Ip == a.Ip)).ToArray();
         if (absent.Length > 0) files.Write(File, Managed.Except(absent).ToArray());
         owned = owned.Except(absent).ToArray();
-        if (owned.Length == 0) return new(true, false, current.InterfaceName, [], [], [], [], "没有可清理的附加源 IP");
-        if (!platform.CanModify) return new(false, true, current.InterfaceName, [], [], [], owned.Select(a => a.Ip).ToArray(), "需要管理员权限以清理源地址");
+        // Also discover orphan SkipAsSource=true secondary IPs when managed-addresses.json was reset/cleared.
+        var orphanSecondaries = current.Addresses.Length > 1
+            ? current.Addresses
+                .Where(a => a.SkipAsSource && !owned.Any(o => o.Ip == a.Ip))
+                .Select(a => new ManagedAddress(current.InterfaceId, current.Index, a.Ip, a.PrefixLength, "orphan"))
+                .ToArray()
+            : [];
+        var targets = owned.Concat(orphanSecondaries).ToArray();
+        if (targets.Length == 0) return new(true, false, current.InterfaceName, [], [], [], [], "没有可清理的附加源 IP");
+        if (!platform.CanModify) return new(false, true, current.InterfaceName, [], [], [], targets.Select(a => a.Ip).ToArray(), "需要管理员权限以清理源地址");
         var removed = new List<string>();
-        foreach (var entry in owned) {
+        foreach (var entry in targets) {
             var fresh = platform.Inspect(current.InterfaceId);
             var actual = fresh.Addresses.SingleOrDefault(a => a.Ip == entry.Ip);
             // Do not remove an address adopted/changed by another tool, or the interface's last address.
-            if (entry.Phase is not ("added" or "pending") || actual is null || !actual.SkipAsSource || actual.PrefixLength != entry.PrefixLength || fresh.Addresses.Length <= 1) continue;
+            if (entry.Phase is not ("added" or "pending" or "orphan") || actual is null || !actual.SkipAsSource || actual.PrefixLength != entry.PrefixLength || fresh.Addresses.Length <= 1) continue;
             try {
                 platform.Remove(fresh.Index, entry.Ip, entry.PrefixLength);
                 if (platform.Inspect(current.InterfaceId).Addresses.Any(a => a.Ip == entry.Ip)) continue;
-                files.Write(File, Managed.Where(a => a != entry).ToArray()); removed.Add(entry.Ip);
+                if (entry.Phase != "orphan") files.Write(File, Managed.Where(a => a != entry).ToArray());
+                removed.Add(entry.Ip);
             } catch (Exception ex) when (ex is IOException or InvalidOperationException) { /* retain failed entry */ }
         }
-        var remaining = Managed.Where(a => a.InterfaceId == current.InterfaceId).Select(a => a.Ip).ToArray();
+        var remaining = Managed.Where(a => a.InterfaceId == current.InterfaceId).Select(a => a.Ip)
+            .Concat(platform.Inspect(current.InterfaceId).Addresses.Where(a => a.SkipAsSource).Select(a => a.Ip))
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
         return new(remaining.Length == 0, false, current.InterfaceName, [], [], removed.ToArray(), remaining,
             remaining.Length == 0 ? "已清理附加源 IP" : "部分源 IP 清理未完成，请重试");
     }
