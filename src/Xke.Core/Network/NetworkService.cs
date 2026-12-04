@@ -876,7 +876,7 @@ public sealed class NetworkService : INetworkMaintenance, IDisposable
         var stored = context.StudentStore.NetworkCredentials().Load(provider);
         if (stored is null || string.IsNullOrWhiteSpace(stored.Account) || string.IsNullOrWhiteSpace(stored.Password))
         {
-            throw new NetworkException(400, $"未配置{ProviderLabel(provider)}账号或密码");
+            throw new NetworkException(400, "请先在连接设置中配置账号或密码");
         }
 
         if (provider == "campus" || stored.Account.Contains('@', StringComparison.Ordinal))

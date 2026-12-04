@@ -219,7 +219,7 @@ public sealed class NetworkWebHostTests
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Empty(handler.LoginAccounts);
         using var payload = await ReadJsonAsync(response);
-        Assert.Contains("未配置校园网账号或密码", payload.RootElement.GetProperty("msg").GetString());
+        Assert.Contains("请先在连接设置中配置账号或密码", payload.RootElement.GetProperty("msg").GetString());
     }
 
     [Theory]
