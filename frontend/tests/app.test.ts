@@ -848,7 +848,7 @@ describe('personal display name', () => {
   })
 })
 
-describe('optional campus eportal plugin UI', () => {
+describe('optional network extension plugin UI', () => {
   function readyNet() {
     const user = workspace()
     Object.assign(state.current, { phase: 'ready', user, settings: user.settings, schedule: user.schedule, view: 'net' })
@@ -858,78 +858,78 @@ describe('optional campus eportal plugin UI', () => {
     }
   }
 
-  it('keeps standard network config untouched when eportal component is absent', () => {
+  it('keeps standard network config untouched when extension component is absent', () => {
     readyNet()
     state.current.sheet = { type: 'network' }
     state.current.networkConfig = {
       settings: account().network,
       campus_account: 'SYNTHETIC',
       credentials: {},
-      eportal_available: false,
+      extension_available: false,
     }
     const html = render()
     expect(html).not.toContain('aria-label="连接模式"')
-    expect(html).not.toContain('账号池')
+    expect(html).not.toContain('扩展配置')
     expect(html).toContain('aria-label="接入方式"')
   })
 
-  it('renders clean Swiss eportal pool on primary surface and tucks custom fields into advanced settings', () => {
+  it('shows built-in account status (masked, no manual entry) when extension is active', () => {
     readyNet()
     state.current.sheet = { type: 'network' }
     state.current.networkConfig = {
       settings: account().network,
       campus_account: '',
       credentials: {},
-      eportal_available: true,
-      eportal_enabled: true,
-      accounts_text: '18000000001\n18000000002',
-      gateway: 'http://10.1.99.100:801/eportal/portal',
+      extension_available: true,
+      extension_enabled: true,
+      gateway: 'http://10.1.99.100:801/portal',
       mac_override: '',
     }
     const html = render()
-    expect(html).toContain('aria-label="连接模式"')
-    expect(html).toContain('>ePortal<')
-    expect(html).toContain('>标准<')
-    expect(html).not.toContain('免密池')
-    expect(html).not.toContain('原版协议')
-    expect(html).toContain('账号池')
-    expect(html).toContain('>2<')
-    expect(html).not.toContain('aria-label="接入方式"')
+    expect(html).toContain('aria-label="接入方式"')
+    expect(html).toContain('>校园网<')
+    expect(html).toContain('>电信<')
+    expect(html).toContain('>联通<')
+    expect(html).toContain('>移动<')
+    expect(html).toContain('>扩展<')
+    expect(html).toContain('>开启</button>')
+    expect(html).not.toContain('内置账号')
+    expect(html).not.toContain('扩展配置')
+    expect(html).toContain('心跳间隔')
     const advanced = html.slice(html.indexOf('<details class="nc-advanced"'))
     expect(advanced).toContain('认证网关')
     expect(advanced).toContain('MAC 覆盖')
-    expect(advanced).toContain('心跳间隔')
   })
 
-  it('shows masked active account on NetworkRail without verbose MAC/engine captions and prompts pool setup on SwissNet', () => {
+  it('shows masked active account on NetworkRail without verbose MAC/engine captions and prompts setup on SwissNet', () => {
     readyNet()
     state.current.net = {
       ...state.current.net!,
       online: true,
       internet: true,
-      eportalAvailable: true,
-      eportalEnabled: true,
-      hasEportalAccounts: true,
+      extensionAvailable: true,
+      extensionEnabled: true,
+      hasExtensionProfiles: true,
       connectedAccount: '180****0001',
       macDisplay: '02:AA:BB:CC:DD:EE',
       disconnectSupported: true,
     }
     const connectedHtml = render()
     expect(connectedHtml).not.toContain('ePortal 轮询')
-    expect(connectedHtml).toContain('<dt>账号</dt><dd class="num lat">180****0001</dd>')
+    expect(connectedHtml).not.toContain('<dt>账号</dt>')
     expect(connectedHtml).not.toContain('<dt>MAC</dt>')
 
     state.current.net = {
       ...state.current.net!,
       online: false,
       internet: false,
-      hasEportalAccounts: false,
+      hasExtensionProfiles: false,
       connectedAccount: '',
       macDisplay: '',
     }
     const emptyHtml = render()
-    expect(emptyHtml).toContain('请先配置账号池')
-    expect(emptyHtml).toContain('前往配置账号池')
+    expect(emptyHtml).toContain('请先完善扩展配置')
+    expect(emptyHtml).toContain('前往完善扩展配置')
   })
 
   it('renders original bandwidth aggregation bar states for unsupported, setup-needed, and ready', () => {

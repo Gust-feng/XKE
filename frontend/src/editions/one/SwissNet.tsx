@@ -37,12 +37,12 @@ export function SwissNet() {
   const position = netBusy ? '25%' : online ? '50%' : '0%'
   const intranet = net?.intranet ?? net?.campusConnected ?? true
   const internet = net?.internet ?? online
-  const needsPoolSetup = !!net?.eportalEnabled && !online && net.hasEportalAccounts === false
+  const needsExtensionSetup = !!net?.extensionEnabled && !online && net.hasExtensionProfiles === false
   const status = netBusy ? online ? '正在断开校园网' : '正在连接校园网' : !net ? netError ? '网络状态读取失败' : '正在读取网络状态' : online ? '校园网已连接' : '校园网未连接'
   const word = net ? online ? 'ONLINE' : 'OFFLINE' : netError ? 'UNKNOWN' : 'CHECKING'
   const scramble = useScramble(netBusy && !reduce, online ? 7 : 6)
   const busyWord = reduce ? 'WAITING' : scramble || 'WAITING'
-  const hint = !net ? netError ? '状态未知' : '读取中' : !intranet ? '连不上校园网' : !internet ? (needsPoolSetup ? '请先配置账号池' : '需要认证') : ''
+  const hint = !net ? netError ? '状态未知' : '读取中' : !intranet ? '连不上校园网' : !internet ? (needsExtensionSetup ? '请先完善扩展配置' : '需要认证') : ''
   const aggRunning = !!aggregation?.running
   const aggUnsupported = aggregation?.supported === false
   const aggStageActive = online && aggRunning && !!aggregation
@@ -76,6 +76,7 @@ export function SwissNet() {
             <span className="one-k">
               <i className="one-agg-mark" aria-hidden="true" />
               带宽聚合
+              <span className="one-agg-beta">Beta</span>
             </span>
             <p className="one-agg-sub">
               {aggRunning && aggregation ? (
@@ -151,10 +152,10 @@ export function SwissNet() {
           : <Ticker key={word} text={word} step={28} />}
       </div>
 
-      {!netBusy && (netError || needsPoolSetup) && (
+      {!netBusy && (netError || needsExtensionSetup) && (
         <div className="runtime-net-actions">
           {netError && <span className="runtime-error" role="alert">{netError}</span>}
-          {needsPoolSetup && <button type="button" className="one-net-jump" onClick={() => openSheet({ type: 'network' })}>前往配置账号池</button>}
+          {needsExtensionSetup && <button type="button" className="one-net-jump" onClick={() => openSheet({ type: 'network' })}>前往完善扩展配置</button>}
         </div>
       )}
 

@@ -9,12 +9,6 @@ const PROVIDERS: { value: NetworkSettingsDto['provider']; label: string }[] = [
   { value: 'unicom', label: '联通' }, { value: 'mobile', label: '移动' },
 ]
 
-const DEFAULT_EPORTAL_GATEWAY = 'http://10.1.99.100:801/eportal/portal'
-
-function countPoolAccounts(text: string): number {
-  return new Set(text.split(/[\r\n\s,，;；|]+/).map((item) => item.trim()).filter(Boolean)).size
-}
-
 /** Network form for the source-card popover; low-frequency fields remain under advanced settings. */
 export function NetworkConfigBody() {
   const { networkConfig, loadNetworkConfig } = useStore()
@@ -27,39 +21,34 @@ export function NetworkConfigBody() {
 }
 
 function NetworkConfigEditor({ config }: { config: NetworkConfigDto }) {
-  const { saveNetworkConfig } = useStore()
+  const { saveNetworkConfig, connectNet, netBusy } = useStore()
   const intervalId = useId()
-  const poolId = useId()
   const saved = config.settings
-  const hasEportal = !!config.eportal_available
-  const savedEportalEnabled = config.eportal_enabled ?? false
-  const savedAccounts = config.accounts_text ?? ''
-  const savedGateway = config.gateway ?? DEFAULT_EPORTAL_GATEWAY
+  const hasExtension = !!config.extension_available
+  const savedExtEnabled = config.extension_enabled ?? false
+  const savedGateway = config.gateway ?? ''
   const savedMac = config.mac_override ?? ''
 
   const [draft, setDraft] = useState<Partial<NetworkSettingsDto>>({})
   const [account, setAccount] = useState<string | null>(null)
   const [password, setPassword] = useState('')
-  const [eportalEnabled, setEportalEnabled] = useState(savedEportalEnabled)
-  const [eportalAccounts, setEportalAccounts] = useState(savedAccounts)
-  const [eportalGateway, setEportalGateway] = useState(savedGateway)
-  const [eportalMac, setEportalMac] = useState(savedMac)
+  const [extEnabled, setExtEnabled] = useState(savedExtEnabled)
+  const [extGateway, setExtGateway] = useState(savedGateway)
+  const [extMac, setExtMac] = useState(savedMac)
   const [probe, setProbe] = useState('')
   const [busy, setBusy] = useState(false)
 
   const current = { ...saved, ...draft }
-  const useEportal = hasEportal && eportalEnabled
+  const useExtension = hasExtension && extEnabled
   const credential = config.credentials[current.provider]
   const hasSavedPassword = !!credential?.password && (account === null || account.trim() === credential.account)
-  const drcomDirty = !useEportal && (account !== null && account !== (credential?.account || '') || password.length > 0)
-  const eportalDirty = hasEportal && (
-    eportalEnabled !== savedEportalEnabled ||
-    eportalAccounts !== savedAccounts ||
-    eportalGateway.trim() !== savedGateway.trim() ||
-    eportalMac.trim() !== savedMac.trim()
+  const drcomDirty = !useExtension && (account !== null && account !== (credential?.account || '') || password.length > 0)
+  const extDirty = hasExtension && (
+    extEnabled !== savedExtEnabled ||
+    extGateway.trim() !== savedGateway.trim() ||
+    extMac.trim() !== savedMac.trim()
   )
-  const dirty = Object.keys(draft).length > 0 || drcomDirty || eportalDirty
-  const poolCount = countPoolAccounts(eportalAccounts)
+  const dirty = Object.keys(draft).length > 0 || drcomDirty || extDirty
 
   const set = <K extends keyof NetworkSettingsDto>(key: K, value: NetworkSettingsDto[K]) => setDraft((old) => {
     const next = { ...old }
@@ -73,62 +62,76 @@ function NetworkConfigEditor({ config }: { config: NetworkConfigDto }) {
     if (value && !current.connectivity_check_urls.includes(value)) set('connectivity_check_urls', [...current.connectivity_check_urls, value])
     setProbe('')
   }
+  const buildPatch = () => {
+    const patch = useExtension
+      ? ({ ...draft } as Record<string, string | number | boolean | string[]>)
+      : networkPatch(draft, current.provider, account, password)
+    if (hasExtension) {
+      if (extEnabled !== savedExtEnabled) patch.extension_enabled = extEnabled
+      if (extGateway.trim() !== savedGateway.trim()) patch.gateway = extGateway.trim()
+      if (extMac.trim() !== savedMac.trim()) patch.mac_override = extMac.trim()
+    }
+    return patch
+  }
   const save = async () => {
     setBusy(true)
     try {
-      const patch = useEportal
-        ? ({ ...draft } as Record<string, string | number | boolean | string[]>)
-        : networkPatch(draft, current.provider, account, password)
-      if (hasEportal) {
-        if (eportalEnabled !== savedEportalEnabled) patch.eportal_enabled = eportalEnabled
-        if (eportalAccounts !== savedAccounts) patch.accounts_text = eportalAccounts
-        if (eportalGateway.trim() !== savedGateway.trim()) patch.gateway = eportalGateway.trim()
-        if (eportalMac.trim() !== savedMac.trim()) patch.mac_override = eportalMac.trim()
-      }
-      const success = await saveNetworkConfig(patch)
+      const success = await saveNetworkConfig(buildPatch())
       if (success) { setDraft({}); setAccount(null); setPassword('') }
+    } finally { setBusy(false) }
+  }
+  const startExtensionAuth = async () => {
+    if (busy || netBusy) return
+    setBusy(true)
+    try {
+      if (dirty || !savedExtEnabled) {
+        const patch = buildPatch()
+        patch.extension_enabled = true
+        const ok = await saveNetworkConfig(patch)
+        if (!ok) return
+        setDraft({})
+        setAccount(null)
+        setPassword('')
+      }
+      await connectNet?.()
     } finally { setBusy(false) }
   }
   const undo = () => {
     setDraft({}); setAccount(null); setPassword(''); setProbe('')
-    setEportalEnabled(savedEportalEnabled)
-    setEportalAccounts(savedAccounts)
-    setEportalGateway(savedGateway)
-    setEportalMac(savedMac)
+    setExtEnabled(savedExtEnabled)
+    setExtGateway(savedGateway)
+    setExtMac(savedMac)
   }
 
   return <form className="nc" onSubmit={(event) => { event.preventDefault(); if (dirty && !busy) void save() }}>
     <fieldset disabled={busy}>
-      {hasEportal && <div className="nc-sec nc-block">
-        <div className="nc-mode-seg" role="radiogroup" aria-label="连接模式">
-          <button type="button" role="radio" aria-checked={eportalEnabled} className={eportalEnabled ? 'on' : ''} onClick={() => setEportalEnabled(true)}>ePortal</button>
-          <button type="button" role="radio" aria-checked={!eportalEnabled} className={!eportalEnabled ? 'on' : ''} onClick={() => setEportalEnabled(false)}>标准</button>
+      <div className="nc-sec nc-block">
+        <div className={`nc-seg${hasExtension ? ' has-ext' : ''}`} role="radiogroup" aria-label="接入方式">
+          {PROVIDERS.map((provider) => {
+            const checked = !useExtension && current.provider === provider.value
+            return <button type="button" key={provider.value} role="radio" aria-checked={checked}
+              className={checked ? 'on' : ''} onClick={() => { setExtEnabled(false); set('provider', provider.value); setAccount(null); setPassword('') }}>{provider.label}</button>
+          })}
+          {hasExtension && (
+            <button type="button" role="radio" aria-checked={useExtension}
+              className={useExtension ? 'on' : ''} onClick={() => setExtEnabled(true)}>扩展</button>
+          )}
         </div>
-      </div>}
-      {useEportal ? (
-        <div className="nc-sec nc-block nc-pool-field">
-          <div className="nc-pool-head">
-            <label htmlFor={poolId}>账号池</label>
-            {poolCount > 0 && <span className="nc-pool-count num">{poolCount}</span>}
-          </div>
-          <textarea id={poolId} className="nc-in nc-pool-in lat" rows={4} spellCheck={false}
-            placeholder="每行或逗号分隔"
-            value={eportalAccounts} onChange={(event) => setEportalAccounts(event.target.value)} />
+      </div>
+      {useExtension ? (
+        <div className="nc-sec nc-block nc-ext-action">
+          <button type="button" className="nc-save" disabled={busy || !!netBusy} onClick={() => void startExtensionAuth()}>
+            {netBusy ? '认证中' : '开启'}
+          </button>
         </div>
-      ) : <>
-        <div className="nc-sec nc-block">
-          <div className="nc-seg" role="radiogroup" aria-label="接入方式">
-            {PROVIDERS.map((provider) => <button type="button" key={provider.value} role="radio" aria-checked={current.provider === provider.value}
-              className={current.provider === provider.value ? 'on' : ''} onClick={() => { set('provider', provider.value); setAccount(null); setPassword('') }}>{provider.label}</button>)}
-          </div>
-        </div>
+      ) : (
         <div className="nc-sec nc-block nc-credentials">
           <label>账号<input className="nc-in lat" required={current.heartbeat_enabled || account !== null || password.length > 0} value={account ?? credential?.account ?? ''} onChange={(event) => setAccount(event.target.value)} /></label>
           <label>密码<input className="nc-in lat" type="password" autoComplete="new-password" required={current.heartbeat_enabled && !hasSavedPassword} placeholder={hasSavedPassword ? '已保存' : ''} value={password} onChange={(event) => setPassword(event.target.value)} /></label>
         </div>
-      </>}
+      )}
       <div className="nc-sec nc-keep"><span>自动保持连接</span><SwToggle label="自动保持连接" on={current.heartbeat_enabled} onChange={(value) => set('heartbeat_enabled', value)} disabled={busy} /></div>
-      {!useEportal && <div className="nc-sec nc-interval">
+      <div className="nc-sec nc-interval">
         <label htmlFor={intervalId}>心跳间隔<span className="sr-only">（分钟）</span></label>
         <div className="nc-stepper">
           <button type="button" aria-label="减少心跳间隔" disabled={current.heartbeat_interval_minutes <= 1} onClick={() => changeInterval(-1)}>−</button>
@@ -136,25 +139,16 @@ function NetworkConfigEditor({ config }: { config: NetworkConfigDto }) {
           <span className="nc-unit" aria-hidden="true">分钟</span>
           <button type="button" aria-label="增加心跳间隔" disabled={current.heartbeat_interval_minutes >= 1440} onClick={() => changeInterval(1)}>+</button>
         </div>
-      </div>}
+      </div>
       <details className="nc-advanced">
         <summary>高级设置<span aria-hidden="true" /></summary>
         <div className="nc-advanced-body">
-          {useEportal ? <>
+          {useExtension ? (
             <div className="nc-sec nc-credentials">
-              <label>认证网关<input className="nc-in lat" value={eportalGateway} onChange={(event) => setEportalGateway(event.target.value)} placeholder={DEFAULT_EPORTAL_GATEWAY} spellCheck={false} /></label>
-              <label>MAC 覆盖<input className="nc-in lat" value={eportalMac} onChange={(event) => setEportalMac(event.target.value)} placeholder="自动" spellCheck={false} /></label>
+              <label>认证网关<input className="nc-in lat" value={extGateway} onChange={(event) => setExtGateway(event.target.value)} placeholder="默认网关" spellCheck={false} /></label>
+              <label>MAC 覆盖<input className="nc-in lat" value={extMac} onChange={(event) => setExtMac(event.target.value)} placeholder="自动" spellCheck={false} /></label>
             </div>
-            <div className="nc-sec nc-interval">
-              <label htmlFor={intervalId}>心跳间隔<span className="sr-only">（分钟）</span></label>
-              <div className="nc-stepper">
-                <button type="button" aria-label="减少心跳间隔" disabled={current.heartbeat_interval_minutes <= 1} onClick={() => changeInterval(-1)}>−</button>
-                <input id={intervalId} className="nc-in num lat" type="number" inputMode="numeric" min="1" max="1440" step="1" required value={current.heartbeat_interval_minutes} onChange={(event) => set('heartbeat_interval_minutes', Number(event.target.value))} />
-                <span className="nc-unit" aria-hidden="true">分钟</span>
-                <button type="button" aria-label="增加心跳间隔" disabled={current.heartbeat_interval_minutes >= 1440} onClick={() => changeInterval(1)}>+</button>
-              </div>
-            </div>
-          </> : (
+          ) : (
             <label className="nc-sec">认证门户<input className="nc-in lat" value={current.portal_url} onChange={(event) => set('portal_url', event.target.value)} spellCheck={false} /></label>
           )}
           <div className="nc-sec">
@@ -165,7 +159,6 @@ function NetworkConfigEditor({ config }: { config: NetworkConfigDto }) {
             </li>)}</ul>
             <div className="nc-add"><input aria-label="新增检测地址" className="nc-in lat" placeholder="https://…" value={probe} onChange={(event) => setProbe(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); addProbe() } }} /><button type="button" onClick={addProbe} disabled={!probe.trim()} aria-label="添加检测地址">+</button></div>
           </div>
-
         </div>
       </details>
     </fieldset>

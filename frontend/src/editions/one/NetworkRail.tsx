@@ -7,7 +7,6 @@ export function NetworkRail() {
   const { net, kick, refreshNet, netBusy, sheet, openSheet } = useStore()
   const devices = net && net.devicesSupported !== false ? net.devices : []
   const on = !!net?.online && !netBusy
-  const eportalMode = !!net?.eportalEnabled
   return <div className="one-nr">
     <section className="one-nr-account" data-on={on || undefined} aria-busy={netBusy}>
       <h3><span className="one-k"><i className="one-k-mark" aria-hidden="true" />校园网</span><button className={`one-nr-refresh${netBusy ? ' is-loading' : ''}`} aria-label="刷新校园网信息" aria-busy={netBusy} disabled={netBusy} onClick={() => void refreshNet()}>
@@ -17,7 +16,6 @@ export function NetworkRail() {
       </button></h3>
       <dl className="one-nr-facts">
         <div className="is-wide"><dt>IP</dt><dd className="num lat">{net ? net.ip || '未获取' : '读取中'}</dd></div>
-        {eportalMode && net?.connectedAccount && <div className="is-wide"><dt>账号</dt><dd className="num lat">{net.connectedAccount}</dd></div>}
       </dl>
     </section>
     <button

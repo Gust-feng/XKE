@@ -1220,6 +1220,7 @@ html[data-edition='one'] .one-network-pop .nc-sec { padding: 0; }
 html[data-edition='one'] .one-network-pop .nc-block { margin-bottom: 24px; }
 /* 接入方式：四块实心色块，选中即墨色 */
 html[data-edition='one'] .one-network-pop .nc-seg { grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: 64px; gap: 6px; box-shadow: none; }
+html[data-edition='one'] .one-network-pop .nc-seg.has-ext { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 html[data-edition='one'] .one-network-pop .nc-seg button { height: 64px; padding: 0 14px 12px; align-items: flex-end; justify-content: flex-start; background: var(--surface-2); color: var(--ink); font-size: 15px; font-weight: 700; transition: background .18s cubic-bezier(.22,1,.36,1), color .18s cubic-bezier(.22,1,.36,1); }
 html[data-edition='one'] .one-network-pop .nc-seg button:hover:not(.on) { background: #dbdad3; }
 html[data-edition='one'] .one-network-pop .nc-seg button.on { background: var(--ink); color: var(--paper); }
@@ -1259,6 +1260,7 @@ html[data-edition='one'] .one-network-pop .nc-advanced-body .nc-sec { padding-to
 /* 保存：有改动才出现，一整条墨色 */
 html[data-edition='one'] .one-network-pop .nc-foot { gap: 20px; padding: 20px 0 0; box-shadow: none; }
 html[data-edition='one'] .one-network-pop .nc-save { flex: 1; min-height: 48px; font-size: 15px; letter-spacing: .1em; }
+html[data-edition='one'] .one-network-pop .nc-ext-action { display: flex; }
 html[data-edition='one'] .one-network-pop .nc-undo { min-height: 48px; padding: 0 4px; font-weight: 600; }
 html[data-edition='one'] .one-network-pop .nc-undo:hover { color: var(--ink); }
 html[data-edition='one'] .one-network-pop .nc-credentials label { align-items: stretch; text-align: left; }

@@ -77,9 +77,9 @@ export interface NetStatus {
   campusConnected?: boolean
   devicesSupported?: boolean
   disconnectSupported?: boolean
-  eportalAvailable?: boolean
-  eportalEnabled?: boolean
-  hasEportalAccounts?: boolean
+  extensionAvailable?: boolean
+  extensionEnabled?: boolean
+  hasExtensionProfiles?: boolean
   connectedAccount?: string
   macDisplay?: string
   message?: string

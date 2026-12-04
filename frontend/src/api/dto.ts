@@ -56,14 +56,14 @@ export interface NetworkStatusDto {
   checked_at: string; campus_connected: boolean; internet_connected: boolean
   interface: { ipv4?: string }; portal: { online_user?: string; login_time?: string }
   settings: NetworkSettingsDto; message: string; operation_error?: string
-  eportal_available?: boolean; eportal_enabled?: boolean; has_eportal_accounts?: boolean
+  extension_available?: boolean; extension_enabled?: boolean; has_extension_profiles?: boolean
   connected_account?: string; mac_display?: string; disconnect_supported?: boolean
 }
 export interface NetworkConfigDto {
   settings: NetworkSettingsDto; campus_account: string
   credentials: Record<string, { account: string; password: string }>
-  eportal_available?: boolean; eportal_enabled?: boolean
-  accounts_text?: string; gateway?: string; mac_override?: string; last_ok_account?: string
+  extension_available?: boolean; extension_enabled?: boolean
+  extension_profiles?: string; gateway?: string; mac_override?: string; last_ok_profile?: string
 }
 export interface ConfigDto { prelogin_mode: string; development: { host_mode: string } }
 export interface JobStateDto {

@@ -201,7 +201,7 @@ export function AggregationDialogContent({
           <div className="one-agg-title-group">
             <span className="one-agg-eyebrow lat">MULTIPATH NETWORK · SOCKS5 / HTTP</span>
             <div className="one-agg-title-row">
-              <h2 id="agg-dialog-title">带宽聚合</h2>
+              <h2 id="agg-dialog-title">带宽聚合 <span className="one-agg-beta">Beta</span></h2>
               <span
                 className="one-agg-pill"
                 data-running={running || undefined}
@@ -330,7 +330,7 @@ function AggregationMonitorTab({
     return (
       <div className="one-agg-empty">
         <h3>等待后端协议接入</h3>
-        <p>校园网已连接后可在此查看各源 IP 的并发连接、实时下行/上行速率与健康探测。</p>
+        <p>网络已连接后可在此查看各源 IP 的并发连接、实时下行/上行速率与健康探测。</p>
       </div>
     )
   }
@@ -849,7 +849,7 @@ function AggregationConfigTab({
               )}
             </>
           ) : (
-            <p className="one-agg-hint">留空时不自动挂载或开启聚合，请按所在校园网可用段填写。</p>
+            <p className="one-agg-hint">留空时不自动挂载或开启聚合，请按当前物理网卡所在可用网段填写。</p>
           )}
 
           <div className="one-agg-row">

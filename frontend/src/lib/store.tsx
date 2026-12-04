@@ -439,6 +439,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const refreshNet = useCallback(() => requestNetwork(() => api.getNetStatus(), false), [requestNetwork])
   const toggleNet = useCallback(() => requestNetwork(() =>
     net?.online && net.disconnectSupported !== false ? api.netLogout() : api.netLogin()), [requestNetwork, net])
+  const connectNet = useCallback(() => requestNetwork(() => api.netLogin()), [requestNetwork])
   const kick = useCallback(async (id: string) => {
     if (!authenticated) return
     const ticket = epoch.current.current()
@@ -495,8 +496,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (!epoch.current.matches(ticket)) return false
       setSettings(actual)
       if (
-        patch.eportal_enabled !== undefined ||
-        patch.accounts_text !== undefined ||
+        patch.extension_enabled !== undefined ||
+        patch.extension_profiles !== undefined ||
+        patch.extension_token !== undefined ||
         patch.gateway !== undefined ||
         patch.mac_override !== undefined
       ) {
@@ -569,7 +571,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     netBusy, netError, syncing, refreshing, scheduleError, selectedWeek, weekLoaded, jobs, jobsError, networkConfig,
     aggregation, aggHistory, aggBusy, aggError, aggDialogTab, loadAggregation, toggleAggregation, openAggregation, closeAggregation, setAggregationState: acceptAggregation,
     view, sheet, toast, setView, openSheet, notify, login, connect, submitCaptcha, openAuth, cancelAuth, logout,
-    sync, selectWeek, selectTerm, refreshNet, toggleNet, kick, updateSettings, updateNickname, loadNetworkConfig, saveNetworkConfig, refreshJobs,
+    sync, selectWeek, selectTerm, refreshNet, toggleNet, connectNet, kick, updateSettings, updateNickname, loadNetworkConfig, saveNetworkConfig, refreshJobs,
   }
   return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>
 }

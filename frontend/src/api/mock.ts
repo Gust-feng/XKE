@@ -226,8 +226,8 @@ export const mockApi: Api = {
       settings: { ...networkConfig.settings, ...settingsPatch },
       credentials,
       campus_account: credentials.campus.account,
-      eportal_enabled: typeof patch.eportal_enabled === 'boolean' ? patch.eportal_enabled : networkConfig.eportal_enabled,
-      accounts_text: typeof patch.accounts_text === 'string' ? patch.accounts_text : networkConfig.accounts_text,
+      extension_enabled: typeof patch.extension_enabled === 'boolean' ? patch.extension_enabled : networkConfig.extension_enabled,
+      extension_profiles: typeof patch.extension_profiles === 'string' ? patch.extension_profiles : networkConfig.extension_profiles,
       gateway: typeof patch.gateway === 'string' ? patch.gateway : networkConfig.gateway,
       mac_override: typeof patch.mac_override === 'string' ? patch.mac_override : networkConfig.mac_override,
     }

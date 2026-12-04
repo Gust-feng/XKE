@@ -58,6 +58,20 @@ html[data-edition='one'] .one-agg-sub {
   text-overflow: ellipsis;
 }
 html[data-edition='one'] .one-agg-sep { color: var(--mute); }
+html[data-edition='one'] .one-agg-beta {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  border: 1px solid var(--rule);
+  font-family: var(--lat);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  line-height: 1.3;
+  text-transform: uppercase;
+  color: var(--fg-2);
+  vertical-align: middle;
+}
 html[data-edition='one'] .one-agg-warn,
 html[data-edition='one'] .one-agg-err { color: var(--red); font-weight: 700; }
 
