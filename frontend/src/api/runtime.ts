@@ -225,8 +225,8 @@ export class RuntimeApi implements Api {
   async getNetStatus() {
     return adaptNetwork(await this.http.request<NetworkStatusDto>('/api/network/status'), this.auth?.student.student_id || '')
   }
-  async netLogin() {
-    return adaptNetwork(await this.http.request<NetworkStatusDto>('/api/network/maintain', { force: true }), this.auth?.student.student_id || '')
+  async netLogin(force = false) {
+    return adaptNetwork(await this.http.request<NetworkStatusDto>('/api/network/maintain', { force }), this.auth?.student.student_id || '')
   }
   async netLogout() {
     return adaptNetwork(await this.http.request<NetworkStatusDto>('/api/network/disconnect', {}), this.auth?.student.student_id || '')

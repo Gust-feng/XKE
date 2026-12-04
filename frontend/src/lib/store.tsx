@@ -439,7 +439,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const refreshNet = useCallback(() => requestNetwork(() => api.getNetStatus(), false), [requestNetwork])
   const toggleNet = useCallback(() => requestNetwork(() =>
     net?.online && net.disconnectSupported !== false ? api.netLogout() : api.netLogin()), [requestNetwork, net])
-  const connectNet = useCallback(() => requestNetwork(() => api.netLogin()), [requestNetwork])
+  const connectNet = useCallback((force = false) => requestNetwork(() => api.netLogin(force)), [requestNetwork])
   const kick = useCallback(async (id: string) => {
     if (!authenticated) return
     const ticket = epoch.current.current()

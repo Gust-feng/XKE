@@ -93,7 +93,7 @@ function NetworkConfigEditor({ config }: { config: NetworkConfigDto }) {
         setAccount(null)
         setPassword('')
       }
-      await connectNet?.()
+      await connectNet?.(true)
     } finally { setBusy(false) }
   }
   const undo = () => {

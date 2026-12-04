@@ -20,7 +20,7 @@ export interface Store {
   login(user: string, password: string): Promise<void>; connect(): Promise<void>
   submitCaptcha(code: string): Promise<void>; openAuth(): void; cancelAuth(): void; logout(): Promise<void>
   sync(): Promise<void>; selectWeek(week: number): Promise<void>; selectTerm(term: string): Promise<void>
-  refreshNet(): Promise<void>; toggleNet(): Promise<void>; connectNet?(): Promise<void>; kick(id: string): Promise<void>
+  refreshNet(): Promise<void>; toggleNet(): Promise<void>; connectNet?(force?: boolean): Promise<void>; kick(id: string): Promise<void>
   loadAggregation?(): Promise<void>; toggleAggregation?(): Promise<void>
   openAggregation?(tab?: AggregationTab): void; closeAggregation?(): void
   setAggregationState?(state: AggregationStateDto): void

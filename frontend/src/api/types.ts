@@ -137,7 +137,7 @@ export interface Api {
   getSemester(term?: string, context?: Schedule | null): Promise<Schedule>
 
   getNetStatus(): Promise<NetStatus>
-  netLogin(): Promise<NetStatus>
+  netLogin(force?: boolean): Promise<NetStatus>
   netLogout(): Promise<NetStatus>
   kickDevice(id: string): Promise<NetStatus>
 
