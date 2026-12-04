@@ -325,7 +325,7 @@ public sealed class NetworkAuthRecordDocument
 public sealed class StoredNetworkExtensionDocument
 {
     [JsonPropertyName("enabled")]
-    public bool Enabled { get; init; } = true;
+    public bool Enabled { get; init; } = false;
 
     [JsonPropertyName("profiles_text")]
     public string ProfilesText { get; init; } = string.Empty;

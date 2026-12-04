@@ -63,7 +63,7 @@ public sealed class NetworkExtensionPluginTests
         using var initialConfigDoc = await WebHostTestJson.ReadJsonAsync(initialConfigResp);
         var initialConfig = WebHostTestJson.GetData(initialConfigDoc);
         Assert.True(initialConfig.GetProperty("extension_available").GetBoolean());
-        Assert.True(initialConfig.GetProperty("extension_enabled").GetBoolean());
+        Assert.False(initialConfig.GetProperty("extension_enabled").GetBoolean());
         Assert.Equal(string.Empty, initialConfig.GetProperty("extension_profiles").GetString());
 
         // Enable extension and configure gateway; accounts come from the built-in pool (no manual entry).
