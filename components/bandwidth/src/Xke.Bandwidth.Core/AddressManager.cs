@@ -8,7 +8,7 @@ using System.Security.Principal;
 namespace Xke.Bandwidth;
 
 public sealed record AddressEntry(string Ip, int PrefixLength, bool SkipAsSource);
-public sealed record AddressSnapshot(string InterfaceId, string InterfaceName, int Index, bool Dhcp, AddressEntry[] Addresses);
+public sealed record AddressSnapshot(string InterfaceId, string InterfaceName, int Index, bool Dhcp, AddressEntry[] Addresses, bool Up = true);
 public sealed record ManagedAddress(string InterfaceId, int InterfaceIndex, string Ip, int PrefixLength, string Phase);
 public interface IAddressPlatform
 {
@@ -30,8 +30,11 @@ public sealed class AddressManager(StateFiles files, IAddressPlatform platform)
         var ips = addresses.Select(AggregationConfig.ParseSource).Distinct().ToArray();
         if (ips.Length is < 1 or > 64) throw new ArgumentException("需要1至64个明确地址");
         var before = platform.Inspect(name);
+        if (!before.Up) throw new InvalidOperationException("所选网卡未连接，请先连接网卡后再配置源 IP");
         var requested = ips.Select(i => i.ToString()).ToHashSet(StringComparer.Ordinal);
-        var superseded = Managed.Where(a => a.InterfaceId == before.InterfaceId && a.Phase == "added" && !requested.Contains(a.Ip)).ToArray();
+        var pendingOverlap = Managed.Any(a => a.InterfaceId == before.InterfaceId && a.Phase == "pending" && requested.Contains(a.Ip));
+        if (pendingOverlap) throw new InvalidOperationException("存在未完成的源 IP 操作记录，请先清理后重试");
+        var superseded = Managed.Where(a => a.InterfaceId == before.InterfaceId && a.Phase is "added" or "pending" && !requested.Contains(a.Ip)).ToArray();
         var missing = ips.Where(ip => !before.Addresses.Any(a => a.Ip == ip.ToString())).ToArray();
         var existed = ips.Except(missing).Select(i => i.ToString()).ToArray();
         if (missing.Length == 0 && superseded.Length == 0) return new(true, false, before.InterfaceName, [], existed, [], [], "源 IP 已就绪");
@@ -95,7 +98,7 @@ public sealed class AddressManager(StateFiles files, IAddressPlatform platform)
             var fresh = platform.Inspect(current.InterfaceId);
             var actual = fresh.Addresses.SingleOrDefault(a => a.Ip == entry.Ip);
             // Do not remove an address adopted/changed by another tool, or the interface's last address.
-            if (entry.Phase != "added" || actual is null || !actual.SkipAsSource || actual.PrefixLength != entry.PrefixLength || fresh.Addresses.Length <= 1) continue;
+            if (entry.Phase is not ("added" or "pending") || actual is null || !actual.SkipAsSource || actual.PrefixLength != entry.PrefixLength || fresh.Addresses.Length <= 1) continue;
             try {
                 platform.Remove(fresh.Index, entry.Ip, entry.PrefixLength);
                 if (platform.Inspect(current.InterfaceId).Addresses.Any(a => a.Ip == entry.Ip)) continue;
@@ -135,7 +138,7 @@ public sealed class WindowsAddressPlatform : IAddressPlatform
             if (error != 0) throw new IOException("无法回读地址属性，错误=" + error);
             return new AddressEntry(a.Address.ToString(), a.PrefixLength, row.SkipAsSource != 0);
         }).ToArray();
-        return new(n.Id, n.Name, index, p.GetIPv4Properties()!.IsDhcpEnabled, entries);
+        return new(n.Id, n.Name, index, p.GetIPv4Properties()!.IsDhcpEnabled, entries, n.OperationalStatus == OperationalStatus.Up);
     }
     public void Add(int index, string ip, int prefixLength) {
         var row = Row(index, ip, prefixLength); row.SkipAsSource = 1;
@@ -152,7 +155,9 @@ public sealed class WindowsAddressPlatform : IAddressPlatform
             }
             Thread.Sleep(25);
         } while (Environment.TickCount64 < deadline);
-        throw new IOException("地址仍在等待Windows验证，保留操作记录供核对");
+        var removeTimeout = Row(index, ip, prefixLength);
+        _ = DeleteUnicastIpAddressEntry(ref removeTimeout);
+        throw new IOException("Windows地址验证超时，已尝试撤销本次新增地址");
     }
     public void Remove(int index, string ip, int prefixLength) {
         var row = Row(index, ip, prefixLength);

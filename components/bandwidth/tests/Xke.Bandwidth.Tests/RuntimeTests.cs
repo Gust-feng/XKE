@@ -90,6 +90,41 @@ public sealed class RuntimeTests
         var runtime = f.Runtime();
         Assert.Equal(AggregationConfig.DefaultHealthCheckUrl, runtime.Config.HealthCheckUrl);
     }
+    [Fact] public async Task StaleProxyRecoveryIsRestoredOnStartupAndOnStartRetry() {
+        using var f = new Fixture();
+        var stale = new ProxyRecovery("stale", new ProxyValues(0, "10.0.0.1:8080", null, null),
+            new ProxyValues(1, "127.0.0.1:17891", "<local>", null), Committed: true);
+        f.Files.Write("proxy-recovery.json", stale);
+        f.Proxy.Values = stale.Applied;
+        await using (var runtime = f.Runtime()) {
+            Assert.Equal(stale.Before, f.Proxy.Values);
+            Assert.Null(f.Files.Read<ProxyRecovery>("proxy-recovery.json"));
+        }
+
+        f.Files.Write("proxy-recovery.json", stale);
+        f.Proxy.Values = stale.Applied;
+        f.Proxy.Fail = true;
+        await using (var runtime = f.Runtime()) {
+            Assert.NotNull(f.Files.Read<ProxyRecovery>("proxy-recovery.json"));
+            f.Proxy.Fail = false;
+            await runtime.SaveAsync(Config() with { SystemProxyEnabled = true }, default);
+            await runtime.StartAsync(true, default);
+            Assert.True(runtime.Snapshot().Running);
+            Assert.True(runtime.Snapshot().SystemProxyEnabled);
+        }
+    }
+    [Fact] public async Task ConfigBundlePrunesAbsentManagedAddressesFromJournal() {
+        using var f = new Fixture();
+        f.Files.Write("managed-addresses.json", new[] {
+            new ManagedAddress("synthetic", 7, "192.0.2.1", 24, "added"),
+            new ManagedAddress("synthetic", 7, "192.0.2.99", 24, "added")
+        });
+        await using var runtime = f.Runtime();
+        var bundle = runtime.ConfigBundle();
+        var managedIps = (string[])bundle.GetType().GetProperty("managed_ips")!.GetValue(bundle)!;
+        Assert.Equal(["192.0.2.1"], managedIps);
+        Assert.Equal(["192.0.2.1"], (f.Files.Read<ManagedAddress[]>("managed-addresses.json") ?? []).Select(e => e.Ip).ToArray());
+    }
     private static AggregationConfig Config() => new() { LocalIps = ["192.0.2.1"], InterfaceName = "synthetic", HealthCheckEnabled = false,
         HttpListen = "127.0.0.1:" + FreePort(), Socks5Listen = "127.0.0.1:" + FreePort() };
     private static int FreePort() { using var l = new TcpListener(IPAddress.Loopback, 0); l.Start(); return ((IPEndPoint)l.LocalEndpoint).Port; }

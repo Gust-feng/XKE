@@ -190,8 +190,10 @@ public sealed class BandwidthComponentClient : IBandwidthComponentClient
         string[]? nicIps = null;
         foreach (var item in ifacesProp.EnumerateArray())
         {
+            var id = item.TryGetProperty("id", out var idProp) ? idProp.GetString() : null;
             var name = item.TryGetProperty("name", out var nProp) ? nProp.GetString() : null;
-            if (!string.Equals(name, interfaceName, StringComparison.Ordinal))
+            if (!string.Equals(id, interfaceName, StringComparison.Ordinal)
+                && !string.Equals(name, interfaceName, StringComparison.Ordinal))
             {
                 continue;
             }
@@ -213,6 +215,14 @@ public sealed class BandwidthComponentClient : IBandwidthComponentClient
 
         var managedOnNic = bundle.TryGetProperty("managed_ips", out var managedProp) && managedProp.ValueKind == JsonValueKind.Array
             ? managedProp.EnumerateArray()
+                .Where(v => v.ValueKind == JsonValueKind.String)
+                .Select(v => v.GetString() ?? string.Empty)
+                .Where(ip => nicIps.Contains(ip, StringComparer.Ordinal))
+                .ToArray()
+            : [];
+
+        var pendingOnNic = bundle.TryGetProperty("pending_ips", out var pendingProp) && pendingProp.ValueKind == JsonValueKind.Array
+            ? pendingProp.EnumerateArray()
                 .Where(v => v.ValueKind == JsonValueKind.String)
                 .Select(v => v.GetString() ?? string.Empty)
                 .Where(ip => nicIps.Contains(ip, StringComparer.Ordinal))
@@ -244,7 +254,8 @@ public sealed class BandwidthComponentClient : IBandwidthComponentClient
             var requested = ips.ToHashSet(StringComparer.Ordinal);
             var hasMissing = ips.Any(ip => !nicIps.Contains(ip, StringComparer.Ordinal));
             var hasSuperseded = managedOnNic.Any(ip => !requested.Contains(ip));
-            if (hasMissing || hasSuperseded)
+            var hasPending = pendingOnNic.Any(ip => requested.Contains(ip));
+            if (hasMissing || hasSuperseded || hasPending)
             {
                 return null;
             }
@@ -447,6 +458,8 @@ public sealed class BandwidthComponentClient : IBandwidthComponentClient
             _process = process;
             _pipeName = pipeName;
             _controlToken = token;
+            process.OutputDataReceived += (_, _) => { };
+            process.BeginOutputReadLine();
 
             var hello = await SendOverPipeAsync("hello", null, cancellationToken).ConfigureAwait(false);
             if (!hello.TryGetProperty("component_id", out var cid)
@@ -479,7 +492,17 @@ public sealed class BandwidthComponentClient : IBandwidthComponentClient
         {
             if (_process is { HasExited: true })
             {
-                throw new NetworkException(502, "带宽聚合组件已退出");
+                var detail = string.Empty;
+                try
+                {
+                    detail = (await _process.StandardError.ReadToEndAsync(cancellationToken).ConfigureAwait(false)).Trim();
+                }
+                catch
+                {
+                    // Best-effort diagnostic read.
+                }
+
+                throw new NetworkException(502, string.IsNullOrWhiteSpace(detail) ? "带宽聚合组件已退出" : $"带宽聚合组件已退出：{detail}");
             }
 
             var candidate = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
@@ -579,14 +602,14 @@ public sealed class BandwidthComponentClient : IBandwidthComponentClient
         }
 
         _disposed = true;
-        await _gate.WaitAsync().ConfigureAwait(false);
+        var acquired = await _gate.WaitAsync(TimeSpan.FromMilliseconds(400)).ConfigureAwait(false);
         try
         {
             if (_process is { HasExited: false } && _pipeName is not null && _controlToken is not null)
             {
                 try
                 {
-                    using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+                    using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(1200));
                     await SendOverPipeAsync("shutdown", null, cts.Token).ConfigureAwait(false);
                     await _process.WaitForExitAsync(cts.Token).ConfigureAwait(false);
                 }
@@ -600,8 +623,11 @@ public sealed class BandwidthComponentClient : IBandwidthComponentClient
         }
         finally
         {
-            _gate.Release();
-            _gate.Dispose();
+            if (acquired)
+            {
+                _gate.Release();
+                _gate.Dispose();
+            }
         }
     }
 }

@@ -49,12 +49,14 @@ public sealed record AggregationState(bool Supported, string State, bool Running
     int HealthyIps, int ConfiguredIps, string[] MissingIps, IpStatistics[] PerIp, string Message,
     long BypassConns = 0, long FallbackConns = 0, bool UdpSupported = false);
 
-public sealed class AggregationRuntime(StateFiles files, ISystemProxy platform, Func<Adapter[]>? inspect = null,
-    TimeSpan? monitorInterval = null) : IAsyncDisposable
+public sealed class AggregationRuntime : IAsyncDisposable
 {
+    private readonly StateFiles _files;
+    private readonly Func<Adapter[]>? _inspect;
+    private readonly TimeSpan? _monitorInterval;
     private readonly SemaphoreSlim _gate = new(1, 1);
-    private readonly SystemProxyLease _lease = new(files, platform);
-    private AggregationConfig _config = NormalizeConfig(files.Read<AggregationConfig>("config.json") ?? new());
+    private readonly SystemProxyLease _lease;
+    private AggregationConfig _config;
     private AddressResolver? _resolver;
     private ConnectionPool? _pool;
     private ProxyEngine? _engine;
@@ -63,6 +65,30 @@ public sealed class AggregationRuntime(StateFiles files, ISystemProxy platform, 
     private Task? _health;
     private long _started;
     private string _message = "";
+
+    public AggregationRuntime(StateFiles files, ISystemProxy platform, Func<Adapter[]>? inspect = null, TimeSpan? monitorInterval = null)
+    {
+        _files = files;
+        _inspect = inspect;
+        _monitorInterval = monitorInterval;
+        _lease = new(files, platform);
+        _config = NormalizeConfig(files.Read<AggregationConfig>("config.json") ?? new());
+        TryRecoverStaleProxyOnStartup();
+    }
+
+    private StateFiles files => _files;
+    private Func<Adapter[]>? inspect => _inspect;
+    private TimeSpan? monitorInterval => _monitorInterval;
+
+    private void TryRecoverStaleProxyOnStartup()
+    {
+        if (!_lease.HasPendingRecovery) return;
+        try {
+            if (!_lease.Restore()) _message = "上次系统代理尚未还原";
+        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+            _message = "上次系统代理尚未还原：" + ex.Message;
+        }
+    }
 
     private static AggregationConfig NormalizeConfig(AggregationConfig config)
         => string.Equals(config.HealthCheckUrl.Trim(), AggregationConfig.LegacyBrokenHealthCheckUrl, StringComparison.OrdinalIgnoreCase)
@@ -73,9 +99,26 @@ public sealed class AggregationRuntime(StateFiles files, ISystemProxy platform, 
     public object ConfigBundle()
     {
         var interfaces = (inspect ?? Adapters.Inspect)();
-        var managed = OperatingSystem.IsWindows()
-            ? (files.Read<ManagedAddress[]>("managed-addresses.json") ?? []).Select(a => a.Ip).Distinct(StringComparer.Ordinal).ToArray()
-            : Array.Empty<string>();
+        var liveIps = interfaces.SelectMany(a => a.Ipv4).ToHashSet(StringComparer.Ordinal);
+        string[] managed = Array.Empty<string>();
+        string[] pending = Array.Empty<string>();
+        if (OperatingSystem.IsWindows()) {
+            var entries = files.Read<ManagedAddress[]>("managed-addresses.json") ?? [];
+            if (entries.Length > 0) {
+                var active = entries.Where(a => liveIps.Contains(a.Ip)).ToArray();
+                if (active.Length != entries.Length) {
+                    try {
+                        using var addressLock = files.AcquireAddressLease();
+                        var current = files.Read<ManagedAddress[]>("managed-addresses.json") ?? [];
+                        var pruned = current.Where(a => liveIps.Contains(a.Ip)).ToArray();
+                        if (pruned.Length != current.Length) files.Write("managed-addresses.json", pruned);
+                        entries = pruned;
+                    } catch (IOException) { entries = active; }
+                }
+                managed = entries.Select(a => a.Ip).Distinct(StringComparer.Ordinal).ToArray();
+                pending = entries.Where(a => a.Phase == "pending").Select(a => a.Ip).Distinct(StringComparer.Ordinal).ToArray();
+            }
+        }
         var selected = _adapter ?? (_config.InterfaceName.Length > 0
             ? interfaces.FirstOrDefault(a => a.Id == _config.InterfaceName || a.Name == _config.InterfaceName)
             : null);
@@ -87,6 +130,7 @@ public sealed class AggregationRuntime(StateFiles files, ISystemProxy platform, 
             config = _config,
             interfaces,
             managed_ips = managed,
+            pending_ips = pending,
             protected_ips = protectedIps,
             elevated = OperatingSystem.IsWindows() && new WindowsAddressPlatform().CanModify,
             address_management_supported = OperatingSystem.IsWindows(),
@@ -159,7 +203,7 @@ public sealed class AggregationRuntime(StateFiles files, ISystemProxy platform, 
         await _gate.WaitAsync(token).ConfigureAwait(false);
         try {
             if (_engine is not null) return;
-            if (_lease.HasPendingRecovery) throw new InvalidOperationException("上次系统代理尚未还原");
+            if (_lease.HasPendingRecovery && !_lease.Restore()) throw new InvalidOperationException("上次系统代理尚未还原");
             if (_config.Validate().Length == 0) throw new InvalidOperationException("请先配置源 IP");
             _adapter = Adapters.Select(_config, (inspect ?? Adapters.Inspect)());
             _resolver = new(_config); _pool = new(_config, _adapter, _resolver);
