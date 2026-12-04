@@ -1,7 +1,7 @@
 import { useEffect, useState, type CSSProperties } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { useStore } from '../../lib/store-context'
-import { aggregationStatusLabel, strategyLabel } from '../../lib/aggregation'
+import { strategyLabel } from '../../lib/aggregation'
 import { Ticker } from './parts'
 import { DETENT } from './presentation'
 import { NetField } from './NetField'
@@ -95,10 +95,8 @@ export function SwissNet() {
                 <span>读取状态中</span>
               ) : aggregation.configured_ips === 0 ? (
                 <span>可一键配置当前网卡</span>
-              ) : aggregation.missing_ips.length > 0 ? (
-                <span className="one-agg-warn">{aggregationStatusLabel(aggregation)}</span>
               ) : (
-                <span>已就绪 · <span className="num lat">{aggregation.configured_ips}</span> IP · {strategyLabel(aggregation.strategy)}</span>
+                <span>已配置 <span className="num lat">{aggregation.configured_ips}</span> IP · {strategyLabel(aggregation.strategy)}</span>
               )}
             </p>
           </div>
