@@ -24,7 +24,8 @@ param(
     # Deprecated arguments are rejected, rather than silently copying private material or using an old launcher.
     [string]$ScheduleApiConfigPath,
     [switch]$SelfContained = $true,
-    [switch]$CreateRootLauncher
+    [switch]$CreateRootLauncher,
+    [switch]$IncludeBandwidth = $true
 )
 
 $ErrorActionPreference = 'Stop'
@@ -71,14 +72,36 @@ try {
     New-Item -ItemType Directory -Path $stageRoot | Out-Null
     $publishRoot = Join-Path $stageRoot 'publish'
     $releaseRoot = Join-Path $stageRoot 'releases'
+    $bandwidthSha256 = ''
+    $bandwidthPackageDir = Join-Path $stageRoot 'bandwidth-package'
+    if ($IncludeBandwidth) {
+        $bwPublishScript = Join-Path $repoRoot 'components/bandwidth/tools/publish.ps1'
+        & pwsh -NoProfile -File $bwPublishScript -OutputDirectory $bandwidthPackageDir
+        if ($LASTEXITCODE -ne 0) { throw 'Bandwidth component publish failed.' }
+        $bwExe = Join-Path $bandwidthPackageDir 'Xke.BandwidthHost.exe'
+        $bandwidthSha256 = (Get-FileHash $bwExe -Algorithm SHA256).Hash.ToLowerInvariant()
+    }
     $project = Join-Path $repoRoot 'src/Xke.DesktopHost/Xke.DesktopHost.csproj'
     & dotnet msbuild $project -t:PrepareCaptchaAssets -nologo
     if ($LASTEXITCODE -ne 0) { throw 'Could not prepare verified app-local OCR assets.' }
-    & dotnet publish $project -c $Configuration -r $RuntimeIdentifier --self-contained true `
-        --artifacts-path (Join-Path $stageRoot 'build') -o $publishRoot `
-        "-p:Version=$Version" "-p:RuntimeFrameworkVersion=$runtimeVersion" -p:TargetLatestRuntimePatch=true `
-        -p:PublishSingleFile=false -p:PublishTrimmed=false -p:DebugSymbols=false -p:DebugType=None
+    $publishArgs = @(
+        $project, '-c', $Configuration, '-r', $RuntimeIdentifier, '--self-contained', 'true',
+        '--artifacts-path', (Join-Path $stageRoot 'build'), '-o', $publishRoot,
+        "-p:Version=$Version", "-p:RuntimeFrameworkVersion=$runtimeVersion", '-p:TargetLatestRuntimePatch=true',
+        '-p:PublishSingleFile=false', '-p:PublishTrimmed=false', '-p:DebugSymbols=false', '-p:DebugType=None'
+    )
+    if ($bandwidthSha256) {
+        $publishArgs += "-p:BandwidthComponentSha256=$bandwidthSha256"
+    }
+    & dotnet publish @publishArgs
     if ($LASTEXITCODE -ne 0) { throw 'dotnet publish failed; no release output was installed.' }
+    if ($IncludeBandwidth) {
+        $bwTargetDir = Join-Path $publishRoot 'components/bandwidth'
+        New-Item -ItemType Directory -Path $bwTargetDir -Force | Out-Null
+        Copy-Item -LiteralPath (Join-Path $bandwidthPackageDir 'Xke.BandwidthHost.exe') -Destination (Join-Path $bwTargetDir 'Xke.BandwidthHost.exe')
+        Copy-Item -LiteralPath (Join-Path $bandwidthPackageDir 'component.json') -Destination (Join-Path $bwTargetDir 'component.json')
+    }
+    # Optional user-supplied extension assemblies are never bundled into public release packages.
     # Referenced WebHost is hosted in-process; do not ship a second launchable server or runtime diagnostics.
     foreach ($name in @('createdump.exe', 'Xke.WebHost.exe', 'Xke.WebHost.deps.json', 'Xke.WebHost.runtimeconfig.json', 'onnxruntime.lib', 'onnxruntime_providers_shared.lib')) {
         $path = Join-Path $publishRoot $name

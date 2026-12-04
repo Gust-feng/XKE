@@ -94,7 +94,7 @@ internal static class WebHostTestServer
         IDesktopWindowController? desktopWindowController = null,
         IDesktopStartupRegistrar? desktopStartupRegistrar = null,
         Func<string, string, DirectJwLoginProtocol>? jwLoginProtocolFactory = null,
-        ICampusEportalExtension? eportalExtension = null)
+        INetworkExtension? networkExtension = null)
     {
         return await StartAsync(
             webRoot.RootPath,
@@ -106,7 +106,7 @@ internal static class WebHostTestServer
             desktopWindowController,
             desktopStartupRegistrar,
             jwLoginProtocolFactory,
-            eportalExtension);
+            networkExtension);
     }
 
     public static async Task<StartedWebHost> StartAsync(
@@ -119,7 +119,7 @@ internal static class WebHostTestServer
         IDesktopWindowController? desktopWindowController = null,
         IDesktopStartupRegistrar? desktopStartupRegistrar = null,
         Func<string, string, DirectJwLoginProtocol>? jwLoginProtocolFactory = null,
-        ICampusEportalExtension? eportalExtension = null)
+        INetworkExtension? networkExtension = null)
     {
         var ownedDataRoot = dataRoot is null ? new TemporaryDirectory() : null;
         var service = new XkeWebHostService(new XkeWebHostOptions
@@ -138,7 +138,7 @@ internal static class WebHostTestServer
             NetworkCommandExecutor = networkCommandExecutor,
             DesktopWindowController = desktopWindowController,
             DesktopStartupRegistrar = desktopStartupRegistrar,
-            EportalExtension = eportalExtension,
+            NetworkExtension = networkExtension,
             Urls = new[] { "http://127.0.0.1:0" },
         });
         try { return new StartedWebHost(service, await service.StartAsync(), ownedDataRoot); }

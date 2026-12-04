@@ -12,12 +12,12 @@ public sealed record NetworkConfigPayload(
     [property: JsonPropertyName("credentials")] Dictionary<string, NetworkProviderCredential> Credentials,
     [property: JsonPropertyName("campus_account")] string CampusAccount,
     [property: JsonPropertyName("storage_dir")] string StorageDir,
-    [property: JsonPropertyName("eportal_available")] bool EportalAvailable = false,
-    [property: JsonPropertyName("eportal_enabled")] bool EportalEnabled = false,
-    [property: JsonPropertyName("accounts_text")] string AccountsText = "",
+    [property: JsonPropertyName("extension_available")] bool ExtensionAvailable = false,
+    [property: JsonPropertyName("extension_enabled")] bool ExtensionEnabled = false,
+    [property: JsonPropertyName("extension_profiles")] string ExtensionProfiles = "",
     [property: JsonPropertyName("gateway")] string Gateway = "",
     [property: JsonPropertyName("mac_override")] string MacOverride = "",
-    [property: JsonPropertyName("last_ok_account")] string LastOkAccount = "");
+    [property: JsonPropertyName("last_ok_profile")] string LastOkProfile = "");
 
 public sealed record NetworkStatusPayload(
     [property: JsonPropertyName("checked_at")] string CheckedAt,
@@ -35,9 +35,9 @@ public sealed record NetworkStatusPayload(
     [property: JsonPropertyName("attempts")] IReadOnlyList<Dictionary<string, object?>> Attempts,
     [property: JsonPropertyName("message")] string Message,
     [property: JsonPropertyName("operation_error")] string OperationError = "",
-    [property: JsonPropertyName("eportal_available")] bool EportalAvailable = false,
-    [property: JsonPropertyName("eportal_enabled")] bool EportalEnabled = false,
-    [property: JsonPropertyName("has_eportal_accounts")] bool HasEportalAccounts = false,
+    [property: JsonPropertyName("extension_available")] bool ExtensionAvailable = false,
+    [property: JsonPropertyName("extension_enabled")] bool ExtensionEnabled = false,
+    [property: JsonPropertyName("has_extension_profiles")] bool HasExtensionProfiles = false,
     [property: JsonPropertyName("connected_account")] string ConnectedAccount = "",
     [property: JsonPropertyName("mac_display")] string MacDisplay = "",
     [property: JsonPropertyName("disconnect_supported")] bool DisconnectSupported = false);

@@ -111,6 +111,7 @@ public static class AuthSettingsCatalog
                     Appearance = raw.Ui?.Panels?.Appearance ?? defaults.Ui.Panels.Appearance,
                 },
             },
+            ExtensionData = raw.ExtensionData,
         };
     }
 
@@ -207,6 +208,7 @@ public static class AuthSettingsCatalog
                 InactiveCourseMode = NormalizeOption(request.Ui?.InactiveCourseMode, ["dim", "hide"], normalized.Ui.InactiveCourseMode),
                 Panels = panels,
             },
+            ExtensionData = normalized.ExtensionData,
         });
     }
 
@@ -224,6 +226,7 @@ public static class AuthSettingsCatalog
                 PreloginMode = NormalizePreloginMode(preloginMode),
                 AutoCaptchaEnabled = normalized.Auth.AutoCaptchaEnabled,
             },
+            ExtensionData = normalized.ExtensionData,
         };
     }
 

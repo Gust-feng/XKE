@@ -1,39 +1,40 @@
 namespace Xke.Contracts.Network;
 
-public sealed record EportalConnectContext(
+public sealed record NetworkExtensionConnectContext(
     string Gateway,
     string PortalUrl,
     string LocalIp,
-    string AccountsText,
+    string ProfilesText,
     string MacOverride,
-    string LastOkAccount,
+    string LastOkProfile,
     Func<CancellationToken, Task<bool>> ProbeInternetAsync,
     Func<string, HttpMethod, CancellationToken, Task<(int StatusCode, string Body)>> HttpSendAsync,
     Action? ValidateBeforeRequest = null);
 
-public sealed record EportalConnectResult(
+public sealed record NetworkExtensionConnectResult(
     bool Connected,
     string Message,
-    string? SelectedAccount,
+    string? SelectedProfile,
     string? SelectedMac,
     IReadOnlyList<Dictionary<string, object?>> Attempts);
 
-public sealed record EportalDisconnectContext(
+public sealed record NetworkExtensionDisconnectContext(
     string Gateway,
     string PortalUrl,
     string LocalIp,
-    string Account,
+    string Profile,
     Func<string, HttpMethod, CancellationToken, Task<(int StatusCode, string Body)>> HttpSendAsync);
 
-public interface ICampusEportalExtension
+public interface INetworkExtension
 {
     string Id { get; }
-    IReadOnlyList<string> ParseAccountPool(string? raw);
+    bool IsAuthorized(string studentId);
+    IReadOnlyList<string> ParseProfiles(string? raw);
     string CleanMac(string? raw);
     string FormatMac(string? hex);
-    string MaskAccount(string? account);
+    string MaskProfile(string? profile);
     bool IsValidGateway(string? gateway);
     Uri? ResolveGatewayUri(string? gateway, string portalUrl);
-    Task<EportalConnectResult> ConnectAsync(EportalConnectContext context, CancellationToken cancellationToken = default);
-    Task<bool> DisconnectAsync(EportalDisconnectContext context, CancellationToken cancellationToken = default);
+    Task<NetworkExtensionConnectResult> ConnectAsync(NetworkExtensionConnectContext context, CancellationToken cancellationToken = default);
+    Task<bool> DisconnectAsync(NetworkExtensionDisconnectContext context, CancellationToken cancellationToken = default);
 }

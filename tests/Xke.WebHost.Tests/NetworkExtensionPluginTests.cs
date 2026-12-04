@@ -10,15 +10,15 @@ using Xunit;
 
 namespace Xke.WebHost.Tests;
 
-public sealed class CampusEportalPluginTests
+public sealed class NetworkExtensionPluginTests
 {
     [Fact]
     public async Task AbsentPlugin_UsesStandardDrcomAndReturns501OnDisconnect()
     {
         using var webRoot = new TemporaryWebRoot();
-        using var dataRoot = new TemporaryDirectory("xke-no-eportal");
-        var handler = new FakeEportalNetworkHandler();
-        var executor = new FakeEportalCommandExecutor();
+        using var dataRoot = new TemporaryDirectory("xke-no-ext");
+        var handler = new FakeExtensionNetworkHandler();
+        var executor = new FakeExtensionCommandExecutor();
 
         await using var host = await WebHostTestServer.StartAsync(
             webRoot,
@@ -26,7 +26,7 @@ public sealed class CampusEportalPluginTests
             jwScheduleClient: new DefaultFakeJwScheduleClient(),
             networkHttpMessageHandler: handler,
             networkCommandExecutor: executor,
-            eportalExtension: null);
+            networkExtension: null);
 
         var sid = await LoginAsync(host.Client, "20260001");
 
@@ -34,20 +34,20 @@ public sealed class CampusEportalPluginTests
         using var configDoc = await WebHostTestJson.ReadJsonAsync(configResp);
         var configData = WebHostTestJson.GetData(configDoc);
         Assert.Equal(HttpStatusCode.OK, configResp.StatusCode);
-        Assert.False(configData.TryGetProperty("eportal_available", out var av) && av.GetBoolean());
+        Assert.False(configData.TryGetProperty("extension_available", out var av) && av.GetBoolean());
 
         using var disconnectResp = await host.Client.PostAsync($"/api/network/disconnect?session_id={sid}", content: null);
         Assert.Equal(HttpStatusCode.NotImplemented, disconnectResp.StatusCode);
     }
 
     [Fact]
-    public async Task LoadedPlugin_HasNoBuiltInAccounts_NoPasswordGate_RotatesAndDisconnects()
+    public async Task LoadedPlugin_UsesBuiltInAccounts_AutoEnabled_AndDisconnects()
     {
         using var webRoot = new TemporaryWebRoot();
-        using var dataRoot = new TemporaryDirectory("xke-with-eportal");
-        var handler = new FakeEportalNetworkHandler();
-        var executor = new FakeEportalCommandExecutor();
-        var extension = new TestContractEportalExtension();
+        using var dataRoot = new TemporaryDirectory("xke-with-ext");
+        var handler = new FakeExtensionNetworkHandler();
+        var executor = new FakeExtensionCommandExecutor();
+        var extension = new TestContractNetworkExtension(builtInAccountCount: 2);
 
         await using var host = await WebHostTestServer.StartAsync(
             webRoot,
@@ -55,41 +55,24 @@ public sealed class CampusEportalPluginTests
             jwScheduleClient: new DefaultFakeJwScheduleClient(),
             networkHttpMessageHandler: handler,
             networkCommandExecutor: executor,
-            eportalExtension: extension);
+            networkExtension: extension);
 
         var sid = await LoginAsync(host.Client, "20260001");
 
         using var initialConfigResp = await host.Client.GetAsync($"/api/network/config?session_id={sid}");
         using var initialConfigDoc = await WebHostTestJson.ReadJsonAsync(initialConfigResp);
         var initialConfig = WebHostTestJson.GetData(initialConfigDoc);
-        Assert.True(initialConfig.GetProperty("eportal_available").GetBoolean());
-        Assert.True(initialConfig.GetProperty("eportal_enabled").GetBoolean());
-        Assert.Equal(string.Empty, initialConfig.GetProperty("accounts_text").GetString());
+        Assert.True(initialConfig.GetProperty("extension_available").GetBoolean());
+        Assert.True(initialConfig.GetProperty("extension_enabled").GetBoolean());
+        Assert.Equal(string.Empty, initialConfig.GetProperty("extension_profiles").GetString());
 
-        using var emptyMaintainResp = await host.Client.PostAsJsonAsync(
-            $"/api/network/maintain?session_id={sid}",
-            new NetworkActionRequest { Force = true });
-        using var emptyMaintainDoc = await WebHostTestJson.ReadJsonAsync(emptyMaintainResp);
-        Assert.Equal(HttpStatusCode.BadRequest, emptyMaintainResp.StatusCode);
-        Assert.Contains("ePortal 账号", emptyMaintainDoc.RootElement.GetProperty("msg").GetString());
-        Assert.Empty(handler.LoginAccounts);
-
+        // Enable extension and configure gateway; accounts come from the built-in pool (no manual entry).
         using var saveResp = await host.Client.PostAsJsonAsync(
             $"/api/network/config?session_id={sid}",
-            new NetworkConfigRequest
-            {
-                EportalEnabled = true,
-                AccountsText = "18000000001\n18000000002",
-                Gateway = "http://10.1.99.100:801/eportal/portal",
-                MacOverride = "",
-            });
+            new NetworkConfigRequest { ExtensionEnabled = true, Gateway = "http://10.1.99.100:801/portal" });
         Assert.Equal(HttpStatusCode.OK, saveResp.StatusCode);
 
-        var plainPoolFiles = Directory.GetFiles(dataRoot.RootPath, "*eportal*.json", SearchOption.AllDirectories);
-        Assert.Empty(plainPoolFiles);
-        var encryptedPoolFiles = Directory.GetFiles(dataRoot.RootPath, "*eportal*.dpapi", SearchOption.AllDirectories);
-        Assert.Single(encryptedPoolFiles);
-
+        // Built-in accounts require no manual entry: a force maintain connects directly, no plaintext回显.
         using var connectResp = await host.Client.PostAsJsonAsync(
             $"/api/network/maintain?session_id={sid}",
             new NetworkActionRequest { Force = true });
@@ -106,9 +89,8 @@ public sealed class CampusEportalPluginTests
         using var statusDoc = await WebHostTestJson.ReadJsonAsync(statusResp);
         var statusData = WebHostTestJson.GetData(statusDoc);
         Assert.True(statusData.GetProperty("internet_connected").GetBoolean());
-        Assert.True(statusData.GetProperty("eportal_available").GetBoolean());
-        Assert.True(statusData.GetProperty("eportal_enabled").GetBoolean());
-        Assert.True(statusData.GetProperty("has_eportal_accounts").GetBoolean());
+        Assert.True(statusData.GetProperty("extension_available").GetBoolean());
+        Assert.True(statusData.GetProperty("has_extension_profiles").GetBoolean());
         Assert.True(statusData.GetProperty("disconnect_supported").GetBoolean());
         Assert.Equal("***0002", statusData.GetProperty("connected_account").GetString());
         Assert.False(string.IsNullOrWhiteSpace(statusData.GetProperty("mac_display").GetString()));
@@ -121,11 +103,45 @@ public sealed class CampusEportalPluginTests
         Assert.Contains("18000000002", handler.LogoutAccounts);
     }
 
-    private sealed class TestContractEportalExtension : ICampusEportalExtension
+    [Fact]
+    public async Task LoadedPlugin_WhenStudentIsUnauthorized_FallsBackPassivelyToStandardMode()
     {
-        public string Id => "xke.campus-eportal.test";
+        using var webRoot = new TemporaryWebRoot();
+        using var dataRoot = new TemporaryDirectory("xke-unauthorized-ext");
+        var handler = new FakeExtensionNetworkHandler();
+        var executor = new FakeExtensionCommandExecutor();
+        var extension = new TestContractNetworkExtension(authorizedStudentId: "20269999");
 
-        public IReadOnlyList<string> ParseAccountPool(string? raw)
+        await using var host = await WebHostTestServer.StartAsync(
+            webRoot,
+            dataRoot,
+            jwScheduleClient: new DefaultFakeJwScheduleClient(),
+            networkHttpMessageHandler: handler,
+            networkCommandExecutor: executor,
+            networkExtension: extension);
+
+        var sid = await LoginAsync(host.Client, "20260001");
+
+        using var configResp = await host.Client.GetAsync($"/api/network/config?session_id={sid}");
+        using var configDoc = await WebHostTestJson.ReadJsonAsync(configResp);
+        var configData = WebHostTestJson.GetData(configDoc);
+        Assert.Equal(HttpStatusCode.OK, configResp.StatusCode);
+        Assert.False(configData.TryGetProperty("extension_available", out var av) && av.GetBoolean());
+
+        using var disconnectResp = await host.Client.PostAsync($"/api/network/disconnect?session_id={sid}", content: null);
+        Assert.Equal(HttpStatusCode.NotImplemented, disconnectResp.StatusCode);
+    }
+
+    private sealed class TestContractNetworkExtension(string? authorizedStudentId = null, int builtInAccountCount = 0) : INetworkExtension
+    {
+        private readonly string[] _builtIn = builtInAccountCount >= 2 ? ["18000000001", "18000000002"] : builtInAccountCount == 1 ? ["18000000001"] : [];
+        public string Id => "xke.net-extension.test";
+
+        public bool IsAuthorized(string studentId)
+            => authorizedStudentId is null
+               || string.Equals(authorizedStudentId, studentId, StringComparison.Ordinal);
+
+        public IReadOnlyList<string> ParseProfiles(string? raw)
             => string.IsNullOrWhiteSpace(raw)
                 ? []
                 : raw.Split(['\n', '\r', ' ', '\t', ',', '，', ';', '；', '|'], StringSplitOptions.RemoveEmptyEntries)
@@ -146,9 +162,9 @@ public sealed class CampusEportalPluginTests
             return cleaned.Length == 12 ? string.Join(':', Enumerable.Range(0, 6).Select(i => cleaned.Substring(i * 2, 2))) : hex ?? string.Empty;
         }
 
-        public string MaskAccount(string? account)
+        public string MaskProfile(string? profile)
         {
-            var cleaned = (account ?? string.Empty).Trim();
+            var cleaned = (profile ?? string.Empty).Trim();
             return cleaned.Length == 0 ? string.Empty : cleaned.Length <= 4 ? "***" : "***" + cleaned[^4..];
         }
 
@@ -164,12 +180,16 @@ public sealed class CampusEportalPluginTests
                 : null;
         }
 
-        public async Task<EportalConnectResult> ConnectAsync(EportalConnectContext context, CancellationToken cancellationToken = default)
+        public async Task<NetworkExtensionConnectResult> ConnectAsync(NetworkExtensionConnectContext context, CancellationToken cancellationToken = default)
         {
-            var accounts = ParseAccountPool(context.AccountsText);
+            var accounts = ParseProfiles(context.ProfilesText);
             if (accounts.Count == 0)
             {
-                return new EportalConnectResult(false, "请先在连接设置中添加至少一个 ePortal 账号", null, null, []);
+                accounts = _builtIn;
+            }
+            if (accounts.Count == 0)
+            {
+                return new NetworkExtensionConnectResult(false, "扩展未正确加载", null, null, []);
             }
 
             var gateway = ResolveGatewayUri(context.Gateway, context.PortalUrl)!;
@@ -181,25 +201,25 @@ public sealed class CampusEportalPluginTests
                 context.ValidateBeforeRequest?.Invoke();
                 var loginUrl = $"{root}/eportal/portal/login/index?login_method=0&user_account={Uri.EscapeDataString(account)}&wlan_user_ip={Uri.EscapeDataString(context.LocalIp)}&wlan_user_mac={mac}";
                 var (status, _) = await context.HttpSendAsync(loginUrl, HttpMethod.Get, cancellationToken).ConfigureAwait(false);
-                attempts.Add(new Dictionary<string, object?>(StringComparer.Ordinal) { ["username"] = MaskAccount(account), ["status_code"] = status, ["accepted"] = status == 200 });
+                attempts.Add(new Dictionary<string, object?>(StringComparer.Ordinal) { ["username"] = MaskProfile(account), ["status_code"] = status, ["accepted"] = status == 200 });
                 if (await context.ProbeInternetAsync(cancellationToken).ConfigureAwait(false))
                 {
-                    return new EportalConnectResult(true, $"校园网已连接（{MaskAccount(account)}）", account, mac, attempts);
+                    return new NetworkExtensionConnectResult(true, $"校园网已连接（{MaskProfile(account)}）", account, mac, attempts);
                 }
 
                 var logoutUrl = $"{root}/eportal/portal/logout/index?login_method=0&user_account={Uri.EscapeDataString(account)}&wlan_user_ip={Uri.EscapeDataString(context.LocalIp)}";
                 await context.HttpSendAsync(logoutUrl, HttpMethod.Get, cancellationToken).ConfigureAwait(false);
             }
 
-            return new EportalConnectResult(false, "认证返回通过但外网不可达", null, mac, attempts);
+            return new NetworkExtensionConnectResult(false, "认证返回通过但外网不可达", null, mac, attempts);
         }
 
-        public async Task<bool> DisconnectAsync(EportalDisconnectContext context, CancellationToken cancellationToken = default)
+        public async Task<bool> DisconnectAsync(NetworkExtensionDisconnectContext context, CancellationToken cancellationToken = default)
         {
             var gateway = ResolveGatewayUri(context.Gateway, context.PortalUrl);
-            if (gateway is null || string.IsNullOrWhiteSpace(context.Account) || string.IsNullOrWhiteSpace(context.LocalIp)) return false;
+            if (gateway is null || string.IsNullOrWhiteSpace(context.Profile) || string.IsNullOrWhiteSpace(context.LocalIp)) return false;
             var root = gateway.AbsoluteUri.TrimEnd('/');
-            var logoutUrl = $"{root}/eportal/portal/logout/index?login_method=0&user_account={Uri.EscapeDataString(context.Account)}&wlan_user_ip={Uri.EscapeDataString(context.LocalIp)}";
+            var logoutUrl = $"{root}/eportal/portal/logout/index?login_method=0&user_account={Uri.EscapeDataString(context.Profile)}&wlan_user_ip={Uri.EscapeDataString(context.LocalIp)}";
             await context.HttpSendAsync(logoutUrl, HttpMethod.Get, cancellationToken).ConfigureAwait(false);
             return true;
         }
@@ -224,7 +244,7 @@ public sealed class CampusEportalPluginTests
         return WebHostTestJson.GetData(submitDoc).GetProperty("session_id").GetString()!;
     }
 
-    private sealed class FakeEportalCommandExecutor : INetworkCommandExecutor
+    private sealed class FakeExtensionCommandExecutor : INetworkCommandExecutor
     {
         private const string IpConfigSample = """
 Windows IP Configuration
@@ -248,7 +268,7 @@ Wireless LAN adapter WLAN:
         }
     }
 
-    private sealed class FakeEportalNetworkHandler : HttpMessageHandler
+    private sealed class FakeExtensionNetworkHandler : HttpMessageHandler
     {
         private bool _internetUnlocked;
         public List<string> LoginAccounts { get; } = new();

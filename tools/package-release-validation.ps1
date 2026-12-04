@@ -150,6 +150,8 @@ function Test-DesktopPayloadPath {
     if ($RelativePath.StartsWith('web/', [StringComparison]::Ordinal)) { return Test-FrontendReleasePath $RelativePath.Substring(4) }
     if ($RelativePath -cin @('Xke.DesktopHost.exe', 'Xke.DesktopHost.deps.json', 'Xke.DesktopHost.runtimeconfig.json', 'THIRD-PARTY-NOTICES.txt')) { return $true }
     if ($IncludeCampusConfig -and $RelativePath -ceq 'xke.campus-self-service.json') { return $true }
+    if ($RelativePath -cin @('components/bandwidth/Xke.BandwidthHost.exe', 'components/bandwidth/component.json')) { return $true }
+    if ($RelativePath -like 'components/net-extension/*') { return $false }  # optional external extension must not be bundled
     # Only fresh dotnet publish binaries/resources are admitted. Runtime data formats have no allow rule.
     return $RelativePath -cmatch '^(?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_.-]+\.dll$' -and
         $RelativePath -notmatch '(?i)(^|/)(?:Xke\.Updater|Squirrel|Update)(?:\.|/)'

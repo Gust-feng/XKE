@@ -11,7 +11,7 @@ public sealed class XkeWebHostOptions
 {
     public BandwidthComponentOptions? BandwidthComponent { get; init; }
     public IBandwidthComponentClient? BandwidthClient { get; init; }
-    public ICampusEportalExtension? EportalExtension { get; init; }
+    public INetworkExtension? NetworkExtension { get; init; }
 
     public ICaptchaRecognizer? CaptchaRecognizer { get; init; }
 

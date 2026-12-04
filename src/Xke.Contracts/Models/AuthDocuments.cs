@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using Xke.Contracts.Enums;
 
@@ -19,6 +20,9 @@ public sealed class AppSettingsDocument
 
     [JsonPropertyName("ui")]
     public UiSettingsDocument Ui { get; init; } = new();
+
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? ExtensionData { get; init; }
 }
 
 public sealed class AppearanceSettingsDocument
@@ -318,13 +322,13 @@ public sealed class NetworkAuthRecordDocument
     public IReadOnlyList<Dictionary<string, object?>> Attempts { get; init; } = Array.Empty<Dictionary<string, object?>>();
 }
 
-public sealed class StoredEportalPoolDocument
+public sealed class StoredNetworkExtensionDocument
 {
     [JsonPropertyName("enabled")]
     public bool Enabled { get; init; } = true;
 
-    [JsonPropertyName("accounts_text")]
-    public string AccountsText { get; init; } = string.Empty;
+    [JsonPropertyName("profiles_text")]
+    public string ProfilesText { get; init; } = string.Empty;
 
     [JsonPropertyName("gateway")]
     public string Gateway { get; init; } = string.Empty;
@@ -332,8 +336,8 @@ public sealed class StoredEportalPoolDocument
     [JsonPropertyName("mac_override")]
     public string MacOverride { get; init; } = string.Empty;
 
-    [JsonPropertyName("last_ok_account")]
-    public string LastOkAccount { get; init; } = string.Empty;
+    [JsonPropertyName("last_ok_profile")]
+    public string LastOkProfile { get; init; } = string.Empty;
 
     [JsonPropertyName("last_connected_ip")]
     public string LastConnectedIp { get; init; } = string.Empty;

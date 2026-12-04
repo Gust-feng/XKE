@@ -45,6 +45,15 @@ public sealed class DesktopStartupTests
         Assert.Equal(false, Call(window, "HandleBridgeCall", "content_ready", Array.Empty<string>()));
     });
 
+    [Fact]
+    public void OsSessionShutdownAllowsClosingEvenWhenCloseToTrayIsEnabled() => WithWindow(window =>
+    {
+        window.PrepareForOsSessionShutdown();
+        var args = new System.ComponentModel.CancelEventArgs();
+        Call(window, "Window_Closing", window, args);
+        Assert.False(args.Cancel);
+    });
+
     private static object? Call(MainWindow window, string name, params object[] args)
         => typeof(MainWindow).GetMethod(name, BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, args);
 

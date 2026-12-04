@@ -17,6 +17,8 @@ public partial class App : System.Windows.Application
     private XkeDataRoot? _dataRoot;
     private DesktopSingleInstance? _singleInstance;
     private AppUpdateService? _appUpdates;
+    private MainWindow? _mainWindow;
+    private int _hostShutdownStarted;
 
     protected override async void OnStartup(System.Windows.StartupEventArgs e)
     {
@@ -72,7 +74,7 @@ public partial class App : System.Windows.Application
         _webHostService = new XkeWebHostService(new XkeWebHostOptions
         {
             HostMode = "desktop-webview",
-            EportalExtension = EportalDeployment.TryLoad(AppContext.BaseDirectory),
+            NetworkExtension = NetworkExtensionDeployment.TryLoad(AppContext.BaseDirectory, _dataRoot.RootPath),
             BandwidthComponent = BandwidthDeployment.Resolve(AppContext.BaseDirectory, _dataRoot.RootPath),
             CaptchaRecognizer = new Xke.DesktopHost.Captcha.DesktopCaptchaRecognizer(),
             AppUpdates = _appUpdates,
@@ -84,6 +86,7 @@ public partial class App : System.Windows.Application
         });
 
         window = new MainWindow(_webHostService, _dataRoot);
+        _mainWindow = window;
         MainWindow = window;
         window.PrepareStartupPresentation(showWhenReady: !shouldStartHidden);
         await window.InitializeAsync(loadWebView: !shouldStartHidden).ConfigureAwait(true);
@@ -98,6 +101,25 @@ public partial class App : System.Windows.Application
         }
     }
 
+    protected override void OnSessionEnding(System.Windows.SessionEndingCancelEventArgs e)
+    {
+        try
+        {
+            _mainWindow?.PrepareForOsSessionShutdown();
+            if (_singleInstance is not null)
+            {
+                _dataRoot?.DesktopRuntime().Clear(Environment.ProcessId);
+            }
+
+            StopHostBounded(TimeSpan.FromSeconds(2));
+        }
+        catch
+        {
+        }
+
+        base.OnSessionEnding(e);
+    }
+
     protected override void OnExit(System.Windows.ExitEventArgs e)
     {
         try
@@ -107,13 +129,9 @@ public partial class App : System.Windows.Application
                 _dataRoot?.DesktopRuntime().Clear(Environment.ProcessId);
             }
 
-            if (_webHostService is not null)
-            {
-                // OnExit cannot be awaited by WPF. Stop off-context, then release on the
-                // owning dispatcher thread only after the loopback listener has stopped.
-                Task.Run(async () => await _webHostService.DisposeAsync().ConfigureAwait(false))
-                    .GetAwaiter().GetResult();
-            }
+            // OnExit cannot be awaited by WPF. Stop off-context with a bounded wait so
+            // slow host/pipe teardown cannot stall shutdown.
+            StopHostBounded(TimeSpan.FromMilliseconds(2500));
         }
         finally
         {
@@ -121,6 +139,29 @@ public partial class App : System.Windows.Application
             _singleInstance?.Dispose();
             _singleInstance = null;
             base.OnExit(e);
+        }
+    }
+
+    private void StopHostBounded(TimeSpan timeout)
+    {
+        if (System.Threading.Interlocked.Exchange(ref _hostShutdownStarted, 1) != 0)
+        {
+            return;
+        }
+
+        var host = _webHostService;
+        _webHostService = null;
+        if (host is null)
+        {
+            return;
+        }
+
+        try
+        {
+            Task.Run(async () => await host.DisposeAsync().ConfigureAwait(false)).Wait(timeout);
+        }
+        catch
+        {
         }
     }
 

@@ -28,7 +28,7 @@ public sealed class NetworkService : INetworkMaintenance, IDisposable
     private readonly HttpClient _httpClient;
     private readonly INetworkCommandExecutor _commandExecutor;
     private readonly Func<string?>? _activeSession;
-    private readonly ICampusEportalExtension? _eportal;
+    private readonly INetworkExtension? _extension;
     private readonly Func<string, int, CancellationToken, Task<bool>> _tcpProbe;
     private readonly object _observationLock = new();
     private (string Session, bool Connected)? _observation;
@@ -51,15 +51,30 @@ public sealed class NetworkService : INetworkMaintenance, IDisposable
         HttpClient httpClient,
         INetworkCommandExecutor commandExecutor,
         Func<string?>? activeSession = null,
-        ICampusEportalExtension? eportal = null,
+        INetworkExtension? extension = null,
         Func<string, int, CancellationToken, Task<bool>>? tcpFallbackProbe = null)
     {
         _dataRoot = dataRoot;
         _httpClient = httpClient;
         _commandExecutor = commandExecutor;
         _activeSession = activeSession;
-        _eportal = eportal;
+        _extension = extension;
         _tcpProbe = tcpFallbackProbe ?? DefaultTcpProbeAsync;
+    }
+
+    private bool IsExtensionAuthorized(NetworkContext context)
+        => _extension is not null && SafeIsAuthorized(_extension, context.StudentStore.StudentId);
+
+    private static bool SafeIsAuthorized(INetworkExtension extension, string studentId)
+    {
+        try
+        {
+            return !string.IsNullOrWhiteSpace(studentId) && extension.IsAuthorized(studentId);
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     public (string Message, NetworkConfigPayload Payload) GetConfig(string sessionId)
@@ -76,37 +91,38 @@ public sealed class NetworkService : INetworkMaintenance, IDisposable
         if (request.HeartbeatIntervalMinutes is < 1 or > 1440)
             throw new NetworkException(400, "心跳间隔须为1到1440分钟");
 
-        if (_eportal is not null)
-        {
-            if (request.Gateway is not null && !_eportal.IsValidGateway(request.Gateway))
-                throw new NetworkException(400, "网关地址格式无效");
-
-            if (request.MacOverride is not null && !string.IsNullOrWhiteSpace(request.MacOverride)
-                && _eportal.CleanMac(request.MacOverride).Length != 12)
-                throw new NetworkException(400, "MAC 地址需为 12 位十六进制字符");
-        }
-
         var updatedSettings = AuthSettingsCatalog.Apply(
             context.Settings,
             new PreferencesRequest { Network = request });
         context.StudentStore.SavePreferences(updatedSettings);
         SaveProviderCredentials(context.StudentStore, request);
 
-        if (_eportal is not null && (request.EportalEnabled.HasValue || request.AccountsText is not null || request.Gateway is not null || request.MacOverride is not null))
+        var extensionActive = IsExtensionAuthorized(context);
+        if (extensionActive)
         {
-            var currentPool = context.StudentStore.NetworkCredentials().LoadEportalPool() ?? new StoredEportalPoolDocument();
+            if (request.Gateway is not null && !_extension!.IsValidGateway(request.Gateway))
+                throw new NetworkException(400, "网关地址格式无效");
+
+            if (request.MacOverride is not null && !string.IsNullOrWhiteSpace(request.MacOverride)
+                && _extension!.CleanMac(request.MacOverride).Length != 12)
+                throw new NetworkException(400, "MAC 地址需为 12 位十六进制字符");
+        }
+
+        if (extensionActive && (request.ExtensionEnabled.HasValue || request.ExtensionProfiles is not null || request.Gateway is not null || request.MacOverride is not null))
+        {
+            var currentExt = context.StudentStore.NetworkCredentials().LoadNetworkExtension() ?? new StoredNetworkExtensionDocument();
             var nextMac = request.MacOverride is null
-                ? currentPool.MacOverride
-                : string.IsNullOrWhiteSpace(request.MacOverride) ? string.Empty : _eportal.CleanMac(request.MacOverride);
-            context.StudentStore.NetworkCredentials().SaveEportalPool(new StoredEportalPoolDocument
+                ? currentExt.MacOverride
+                : string.IsNullOrWhiteSpace(request.MacOverride) ? string.Empty : _extension!.CleanMac(request.MacOverride);
+            context.StudentStore.NetworkCredentials().SaveNetworkExtension(new StoredNetworkExtensionDocument
             {
-                Enabled = request.EportalEnabled ?? currentPool.Enabled,
-                AccountsText = request.AccountsText ?? currentPool.AccountsText,
-                Gateway = request.Gateway?.Trim() ?? currentPool.Gateway,
+                Enabled = request.ExtensionEnabled ?? currentExt.Enabled,
+                ProfilesText = request.ExtensionProfiles ?? currentExt.ProfilesText,
+                Gateway = request.Gateway?.Trim() ?? currentExt.Gateway,
                 MacOverride = nextMac,
-                LastOkAccount = currentPool.LastOkAccount,
-                LastConnectedIp = currentPool.LastConnectedIp,
-                LastConnectedMac = currentPool.LastConnectedMac,
+                LastOkProfile = currentExt.LastOkProfile,
+                LastConnectedIp = currentExt.LastConnectedIp,
+                LastConnectedMac = currentExt.LastConnectedMac,
                 UpdatedAt = DateTimeOffset.Now.ToString("O"),
             });
         }
@@ -133,29 +149,29 @@ public sealed class NetworkService : INetworkMaintenance, IDisposable
         try
         {
             var context = LoadContext(sessionId);
-            var pool = context.StudentStore.NetworkCredentials().LoadEportalPool() ?? new StoredEportalPoolDocument();
-            if (_eportal is null || !pool.Enabled)
+            var extDoc = context.StudentStore.NetworkCredentials().LoadNetworkExtension() ?? new StoredNetworkExtensionDocument();
+            if (!IsExtensionAuthorized(context))
                 throw new NetworkException(501, "当前认证模式暂不支持断开校园网");
 
             var before = await DetectStatusAsync(context, cancellationToken).ConfigureAwait(false);
-            var localIp = !string.IsNullOrWhiteSpace(pool.LastConnectedIp) ? pool.LastConnectedIp : ResolveLocalIp(before);
-            var account = !string.IsNullOrWhiteSpace(pool.LastOkAccount)
-                ? pool.LastOkAccount
+            var localIp = !string.IsNullOrWhiteSpace(extDoc.LastConnectedIp) ? extDoc.LastConnectedIp : ResolveLocalIp(before);
+            var account = !string.IsNullOrWhiteSpace(extDoc.LastOkProfile)
+                ? extDoc.LastOkProfile
                 : Text(before.Portal.GetValueOrDefault("online_user"));
 
             if (string.IsNullOrWhiteSpace(account) || string.IsNullOrWhiteSpace(localIp))
                 throw new NetworkException(400, "当前未记录可注销的校园网会话");
 
-            await _eportal.DisconnectAsync(new EportalDisconnectContext(
-                pool.Gateway, context.Settings.Network.PortalUrl, localIp, account, SendHttpForExtensionAsync), cancellationToken).ConfigureAwait(false);
+            await _extension!.DisconnectAsync(new NetworkExtensionDisconnectContext(
+                extDoc.Gateway, context.Settings.Network.PortalUrl, localIp, account, SendHttpForExtensionAsync), cancellationToken).ConfigureAwait(false);
 
-            context.StudentStore.NetworkCredentials().SaveEportalPool(new StoredEportalPoolDocument
+            context.StudentStore.NetworkCredentials().SaveNetworkExtension(new StoredNetworkExtensionDocument
             {
-                Enabled = pool.Enabled,
-                AccountsText = pool.AccountsText,
-                Gateway = pool.Gateway,
-                MacOverride = pool.MacOverride,
-                LastOkAccount = pool.LastOkAccount,
+                Enabled = true,
+                ProfilesText = extDoc.ProfilesText,
+                Gateway = extDoc.Gateway,
+                MacOverride = extDoc.MacOverride,
+                LastOkProfile = extDoc.LastOkProfile,
                 LastConnectedIp = string.Empty,
                 LastConnectedMac = string.Empty,
                 UpdatedAt = DateTimeOffset.Now.ToString("O"),
@@ -239,10 +255,13 @@ public sealed class NetworkService : INetworkMaintenance, IDisposable
             return (message, status);
         }
 
-        var pool = context.StudentStore.NetworkCredentials().LoadEportalPool() ?? new StoredEportalPoolDocument();
-        if (_eportal is not null && pool.Enabled)
+        if (IsExtensionAuthorized(context))
         {
-            return await MaintainWithEportalAsync(context, settings, provider, pool, revision, sessionId, background, cancellationToken).ConfigureAwait(false);
+            var extDoc = context.StudentStore.NetworkCredentials().LoadNetworkExtension() ?? new StoredNetworkExtensionDocument();
+            if (extDoc.Enabled)
+            {
+                return await MaintainWithExtensionAsync(context, settings, provider, extDoc, revision, sessionId, background, cancellationToken).ConfigureAwait(false);
+            }
         }
 
         var credentials = ResolveLoginCredentials(context, provider);
@@ -287,18 +306,18 @@ public sealed class NetworkService : INetworkMaintenance, IDisposable
         return (failedMessage, status);
     }
 
-    private async Task<(string Message, NetworkStatusPayload Payload)> MaintainWithEportalAsync(
+    private async Task<(string Message, NetworkStatusPayload Payload)> MaintainWithExtensionAsync(
         NetworkContext context,
         NetworkSettingsDocument settings,
         string provider,
-        StoredEportalPoolDocument pool,
+        StoredNetworkExtensionDocument extDoc,
         string revision,
         string sessionId,
         bool background,
         CancellationToken cancellationToken)
     {
-        var ext = _eportal!;
-        void ValidatePool()
+        var ext = _extension!;
+        void ValidateExtension()
         {
             cancellationToken.ThrowIfCancellationRequested();
             var current = LoadContext(sessionId);
@@ -309,9 +328,7 @@ public sealed class NetworkService : INetworkMaintenance, IDisposable
                 throw new NetworkException(409, "网络设置已变更，本次维护已取消");
         }
 
-        var accounts = ext.ParseAccountPool(pool.AccountsText);
-        if (accounts.Count == 0)
-            throw new NetworkException(400, "请先在连接设置中添加至少一个 ePortal 账号");
+        var profiles = ext.ParseProfiles(extDoc.ProfilesText);
 
         var snapshot = await DetectStatusAsync(context, cancellationToken).ConfigureAwait(false);
         var localIp = ResolveLocalIp(snapshot);
@@ -320,51 +337,51 @@ public sealed class NetworkService : INetworkMaintenance, IDisposable
 
         NetworkStatusPayload? finalStatus = null;
         var result = await ext.ConnectAsync(
-            new EportalConnectContext(
-                Gateway: pool.Gateway,
+            new NetworkExtensionConnectContext(
+                Gateway: extDoc.Gateway,
                 PortalUrl: settings.PortalUrl,
                 LocalIp: localIp,
-                AccountsText: pool.AccountsText,
-                MacOverride: pool.MacOverride,
-                LastOkAccount: pool.LastOkAccount,
+                ProfilesText: extDoc.ProfilesText,
+                MacOverride: extDoc.MacOverride,
+                LastOkProfile: extDoc.LastOkProfile,
                 ProbeInternetAsync: async token =>
                 {
                     finalStatus = await DetectStatusAsync(context, token).ConfigureAwait(false);
                     return finalStatus.CampusConnected && finalStatus.InternetConnected;
                 },
                 HttpSendAsync: SendHttpForExtensionAsync,
-                ValidateBeforeRequest: ValidatePool),
+                ValidateBeforeRequest: ValidateExtension),
             cancellationToken).ConfigureAwait(false);
 
-        ValidatePool();
+        ValidateExtension();
         finalStatus ??= await DetectStatusAsync(context, cancellationToken).ConfigureAwait(false);
-        if (result.Connected && !string.IsNullOrWhiteSpace(result.SelectedAccount))
+        if (result.Connected && !string.IsNullOrWhiteSpace(result.SelectedProfile))
         {
-            context.StudentStore.NetworkCredentials().SaveEportalPool(new StoredEportalPoolDocument
+            context.StudentStore.NetworkCredentials().SaveNetworkExtension(new StoredNetworkExtensionDocument
             {
-                Enabled = pool.Enabled,
-                AccountsText = pool.AccountsText,
-                Gateway = pool.Gateway,
-                MacOverride = pool.MacOverride,
-                LastOkAccount = result.SelectedAccount,
+                Enabled = true,
+                ProfilesText = extDoc.ProfilesText,
+                Gateway = extDoc.Gateway,
+                MacOverride = extDoc.MacOverride,
+                LastOkProfile = result.SelectedProfile,
                 LastConnectedIp = localIp,
                 LastConnectedMac = result.SelectedMac ?? string.Empty,
                 UpdatedAt = DateTimeOffset.Now.ToString("O"),
             });
 
             var refreshed = await DetectStatusAsync(LoadContext(sessionId), cancellationToken).ConfigureAwait(false);
-            refreshed = WithMaintainFields(refreshed, provider, "eportal", result.Attempts, result.Message) with
+            refreshed = WithMaintainFields(refreshed, provider, "extension", result.Attempts, result.Message) with
             {
-                ConnectedAccount = ext.MaskAccount(result.SelectedAccount),
+                ConnectedAccount = ext.MaskProfile(result.SelectedProfile),
                 MacDisplay = ext.FormatMac(result.SelectedMac),
                 DisconnectSupported = true,
             };
-            RecordNetworkAuth(context.StudentStore, provider, result.SelectedAccount, true, refreshed, result.Attempts, result.Message);
+            RecordNetworkAuth(context.StudentStore, provider, result.SelectedProfile, true, refreshed, result.Attempts, result.Message);
             return (result.Message, refreshed);
         }
 
-        var failed = WithMaintainFields(finalStatus, provider, "eportal", result.Attempts, result.Message) with { OperationError = result.Message };
-        RecordNetworkAuth(context.StudentStore, provider, accounts[0], false, failed, result.Attempts, result.Message);
+        var failed = WithMaintainFields(finalStatus, provider, "extension", result.Attempts, result.Message) with { OperationError = result.Message };
+        RecordNetworkAuth(context.StudentStore, provider, profiles.Count > 0 ? profiles[0] : "builtin", false, failed, result.Attempts, result.Message);
         return (result.Message, failed);
     }
 
@@ -372,21 +389,20 @@ public sealed class NetworkService : INetworkMaintenance, IDisposable
     {
         var store = context.StudentStore.NetworkCredentials();
         var credentials = BuildCredentialBundle(context.StudentStore);
-        var pool = store.LoadEportalPool() ?? new StoredEportalPoolDocument();
-        var available = _eportal is not null;
-        var enabled = available && pool.Enabled;
+        var extDoc = store.LoadNetworkExtension() ?? new StoredNetworkExtensionDocument();
+        var available = IsExtensionAuthorized(context);
 
         return new NetworkConfigPayload(
             Settings: context.Settings.Network,
             Credentials: credentials,
             CampusAccount: credentials["campus"].Account,
             StorageDir: context.StudentStore.RelativeDirectory(),
-            EportalAvailable: available,
-            EportalEnabled: enabled,
-            AccountsText: available ? pool.AccountsText : string.Empty,
-            Gateway: available ? pool.Gateway : string.Empty,
-            MacOverride: available ? pool.MacOverride : string.Empty,
-            LastOkAccount: available ? _eportal!.MaskAccount(pool.LastOkAccount) : string.Empty);
+            ExtensionAvailable: available,
+            ExtensionEnabled: available && extDoc.Enabled,
+            ExtensionProfiles: string.Empty,
+            Gateway: available ? extDoc.Gateway : string.Empty,
+            MacOverride: available ? extDoc.MacOverride : string.Empty,
+            LastOkProfile: available ? _extension!.MaskProfile(extDoc.LastOkProfile) : string.Empty);
     }
 
     private async Task<(int StatusCode, string Body)> SendHttpForExtensionAsync(string url, HttpMethod method, CancellationToken cancellationToken)
@@ -409,13 +425,14 @@ public sealed class NetworkService : INetworkMaintenance, IDisposable
     {
         var settings = context.Settings.Network;
         var credStore = context.StudentStore.NetworkCredentials();
+        var extensionActive = IsExtensionAuthorized(context);
         return JsonSerializer.Serialize(new
         {
             settings.Provider, settings.PortalUrl, settings.ConnectivityCheckUrls,
             Enabled = background && settings.HeartbeatEnabled,
             Interval = background ? settings.HeartbeatIntervalMinutes : 0,
-            EportalLoaded = _eportal is not null,
-            EportalPool = _eportal is not null ? credStore.GetEportalPoolRevision() : string.Empty,
+            ExtensionLoaded = extensionActive,
+            ExtensionConfig = extensionActive ? credStore.GetNetworkExtensionRevision() : string.Empty,
             Credentials = credStore.GetRevision(settings.Provider),
         });
     }
@@ -505,11 +522,11 @@ public sealed class NetworkService : INetworkMaintenance, IDisposable
     {
         var settings = context.Settings.Network;
         var credStore = context.StudentStore.NetworkCredentials();
-        var pool = credStore.LoadEportalPool() ?? new StoredEportalPoolDocument();
-        var eportalAvailable = _eportal is not null;
-        var eportalEnabled = eportalAvailable && pool.Enabled;
-        var gatewayUri = eportalEnabled
-            ? (_eportal!.ResolveGatewayUri(pool.Gateway, settings.PortalUrl) ?? new Uri(settings.PortalUrl))
+        var extDoc = credStore.LoadNetworkExtension() ?? new StoredNetworkExtensionDocument();
+        var extensionAvailable = IsExtensionAuthorized(context);
+        var extensionEnabled = extensionAvailable && extDoc.Enabled;
+        var gatewayUri = extensionEnabled
+            ? (_extension!.ResolveGatewayUri(extDoc.Gateway, settings.PortalUrl) ?? new Uri(settings.PortalUrl))
             : new Uri(settings.PortalUrl);
 
         var campusConnected = await PingPortalAsync(gatewayUri, cancellationToken).ConfigureAwait(false);
@@ -519,7 +536,7 @@ public sealed class NetworkService : INetworkMaintenance, IDisposable
         var localIp = Text(portal.GetValueOrDefault("local_ip"));
         var networkInterface = await LoadLocalNetworkSnapshotAsync(localIp, cancellationToken).ConfigureAwait(false);
         var external = campusConnected
-            ? await CheckExternalConnectivityAsync(settings, gatewayUri, enableTcpFallback: eportalEnabled, cancellationToken).ConfigureAwait(false)
+            ? await CheckExternalConnectivityAsync(settings, gatewayUri, enableTcpFallback: extensionEnabled, cancellationToken).ConfigureAwait(false)
             : new Dictionary<string, object?>(StringComparer.Ordinal)
             {
                 ["connected"] = false,
@@ -529,22 +546,22 @@ public sealed class NetworkService : INetworkMaintenance, IDisposable
             };
 
         var internetConnected = external.GetValueOrDefault("connected") is true;
-        var hasEportalAccounts = eportalAvailable && _eportal!.ParseAccountPool(pool.AccountsText).Count > 0;
+        var hasExtensionProfiles = extensionAvailable;
         var connectedAccount = string.Empty;
         var macDisplay = string.Empty;
-        if (eportalEnabled)
+        if (extensionEnabled)
         {
             var portalUser = Text(portal.GetValueOrDefault("online_user"));
             connectedAccount = !string.IsNullOrWhiteSpace(portalUser)
-                ? _eportal!.MaskAccount(portalUser)
-                : internetConnected ? _eportal!.MaskAccount(pool.LastOkAccount) : string.Empty;
-            macDisplay = !string.IsNullOrWhiteSpace(pool.LastConnectedMac)
-                ? _eportal!.FormatMac(pool.LastConnectedMac)
-                : _eportal!.CleanMac(pool.MacOverride) is { Length: 12 } ov
-                    ? _eportal!.FormatMac(ov)
+                ? _extension!.MaskProfile(portalUser)
+                : internetConnected ? _extension!.MaskProfile(extDoc.LastOkProfile) : string.Empty;
+            macDisplay = !string.IsNullOrWhiteSpace(extDoc.LastConnectedMac)
+                ? _extension!.FormatMac(extDoc.LastConnectedMac)
+                : _extension!.CleanMac(extDoc.MacOverride) is { Length: 12 } ov
+                    ? _extension!.FormatMac(ov)
                     : "随机生成";
         }
-        var disconnectSupported = eportalEnabled && internetConnected && (!string.IsNullOrWhiteSpace(pool.LastOkAccount) || !string.IsNullOrWhiteSpace(Text(portal.GetValueOrDefault("online_user"))));
+        var disconnectSupported = extensionEnabled && internetConnected && (!string.IsNullOrWhiteSpace(extDoc.LastOkProfile) || !string.IsNullOrWhiteSpace(Text(portal.GetValueOrDefault("online_user"))));
 
         return new NetworkStatusPayload(
             CheckedAt: DateTimeOffset.Now.ToString("O"),
@@ -561,9 +578,9 @@ public sealed class NetworkService : INetworkMaintenance, IDisposable
             Action: "none",
             Attempts: [],
             Message: string.Empty,
-            EportalAvailable: eportalAvailable,
-            EportalEnabled: eportalEnabled,
-            HasEportalAccounts: hasEportalAccounts,
+            ExtensionAvailable: extensionAvailable,
+            ExtensionEnabled: extensionEnabled,
+            HasExtensionProfiles: hasExtensionProfiles,
             ConnectedAccount: connectedAccount,
             MacDisplay: macDisplay,
             DisconnectSupported: disconnectSupported);

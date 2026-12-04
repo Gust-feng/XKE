@@ -29,6 +29,7 @@ public partial class MainWindow : Window, IDesktopWindowController
     private bool _allowClose;
     private bool _stopping;
     private bool _hostStopped;
+    private bool _osShuttingDown;
     private bool _requestBoundaryInstalled;
     private bool _presentWhenReady;
     private bool _webViewReady;
@@ -616,6 +617,16 @@ public partial class MainWindow : Window, IDesktopWindowController
     public void RequestUpdateRestart()
         => Dispatcher.BeginInvoke(new Action(ExitApplication));
 
+    internal void PrepareForOsSessionShutdown()
+    {
+        _osShuttingDown = true;
+        _allowClose = true;
+        _startupWatchdog.Stop();
+        _frontendReady?.TrySetCanceled();
+        _notifications.Dispose();
+        DisposeTrayIcon();
+    }
+
     private void ExitApplication()
     {
         _allowClose = true;
@@ -630,6 +641,12 @@ public partial class MainWindow : Window, IDesktopWindowController
     private async void Window_Closing(object? sender, CancelEventArgs e)
     {
         if (_hostStopped) return;
+        if (_osShuttingDown || System.Windows.Application.Current?.Dispatcher.HasShutdownStarted == true || Dispatcher.HasShutdownStarted)
+        {
+            PrepareForOsSessionShutdown();
+            return;
+        }
+
         e.Cancel = true;
         if (_stopping) return;
         if (_allowClose || !ShouldCloseToTray())
