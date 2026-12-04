@@ -42,7 +42,7 @@ export function SwissNet() {
   const word = net ? online ? 'ONLINE' : 'OFFLINE' : netError ? 'UNKNOWN' : 'CHECKING'
   const scramble = useScramble(netBusy && !reduce, online ? 7 : 6)
   const busyWord = reduce ? 'WAITING' : scramble || 'WAITING'
-  const hint = !net ? netError ? '状态未知' : '读取中' : !intranet ? '连不上校园网' : !internet ? (needsExtensionSetup ? '请先完善扩展配置' : '需要认证') : ''
+  const hint = !net ? netError ? '状态未知' : '读取中' : internet ? '' : !intranet ? '连不上校园网' : (needsExtensionSetup ? '请先完善扩展配置' : '需要认证')
   const aggRunning = !!aggregation?.running
   const aggUnsupported = aggregation?.supported === false
   const aggStageActive = online && aggRunning && !!aggregation

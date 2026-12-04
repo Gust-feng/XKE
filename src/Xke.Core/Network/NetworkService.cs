@@ -240,18 +240,18 @@ public sealed class NetworkService : INetworkMaintenance, IDisposable
         var status = await DetectStatusAsync(context, cancellationToken).ConfigureAwait(false);
         Validate();
         status = WithMaintainFields(status, provider, "none", [], string.Empty);
+        if (status.InternetConnected && !request.Force)
+        {
+            var message = "外网访问正常，无需认证";
+            status = WithMaintainFields(status, provider, "none", [], message);
+            RecordNetworkAuth(context.StudentStore, provider, context.Session.User, true, status, [], message);
+            return (message, status);
+        }
         if (!status.CampusConnected)
         {
             var message = "未接入校园网或认证门户不可达，未发送账号密码";
             status = WithMaintainFields(status, provider, "none", [], message) with { OperationError = message };
             RecordNetworkAuth(context.StudentStore, provider, context.Session.User, false, status, [], message);
-            return (message, status);
-        }
-        if (status.InternetConnected && !request.Force)
-        {
-            var message = "校园网认证正常，无需补发心跳";
-            status = WithMaintainFields(status, provider, "none", [], message);
-            RecordNetworkAuth(context.StudentStore, provider, context.Session.User, true, status, [], message);
             return (message, status);
         }
 
@@ -535,15 +535,7 @@ public sealed class NetworkService : INetworkMaintenance, IDisposable
             : BuildEmptyPortal();
         var localIp = Text(portal.GetValueOrDefault("local_ip"));
         var networkInterface = await LoadLocalNetworkSnapshotAsync(localIp, cancellationToken).ConfigureAwait(false);
-        var external = campusConnected
-            ? await CheckExternalConnectivityAsync(settings, gatewayUri, enableTcpFallback: extensionEnabled, cancellationToken).ConfigureAwait(false)
-            : new Dictionary<string, object?>(StringComparer.Ordinal)
-            {
-                ["connected"] = false,
-                ["checked_url"] = string.Empty,
-                ["status_code"] = 0,
-                ["detail"] = "当前未接入校园网",
-            };
+        var external = await CheckExternalConnectivityAsync(settings, gatewayUri, enableTcpFallback: extensionEnabled, cancellationToken).ConfigureAwait(false);
 
         var internetConnected = external.GetValueOrDefault("connected") is true;
         var hasExtensionProfiles = extensionAvailable;
