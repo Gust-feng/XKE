@@ -625,4 +625,13 @@ describe('SwissNet aggregation entrance and dialog', () => {
     await act(async () => startBtn.click())
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('源 IP 均无法连通')
   })
+
+  it('ignores non-routable 169.254 APIPA addresses when suggesting or validating pools', () => {
+    const apipaOnly = { id: 'a1', name: 'WLAN', description: 'Wi-Fi', index: 1, up: true, is_virtual: false, ipv4: ['169.254.5.86'], subnet_mask: '255.255.0.0', gateway: '' }
+    const mixed = { ...apipaOnly, id: 'a2', ipv4: ['169.254.5.86', '10.150.9.84'], subnet_mask: '255.255.240.0' }
+    expect(suggestPoolForInterface(apipaOnly, 4)).toBeNull()
+    expect(suggestPoolForInterface(mixed, 4)).toEqual({ prefix: '10.150.9.', start: 84, count: 4 })
+    expect(isPoolCompatibleWithInterface(['169.254.5.86'], mixed)).toBe(false)
+    expect(pickActivePhysicalInterface([apipaOnly, mixed])).toEqual(mixed)
+  })
 })

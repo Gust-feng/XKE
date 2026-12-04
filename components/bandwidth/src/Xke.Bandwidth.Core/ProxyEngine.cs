@@ -59,13 +59,10 @@ public sealed class ProxyEngine : IAsyncDisposable
     }
     private async Task HttpAsync(NetworkStream client, CancellationToken handshake)
     {
-        var data = new List<byte>(2048); var b = new byte[1];
-        while (data.Count < 32768) {
-            await client.ReadExactlyAsync(b, handshake).ConfigureAwait(false); data.Add(b[0]);
-            if (data.Count >= 4 && data[^4] == 13 && data[^3] == 10 && data[^2] == 13 && data[^1] == 10) break;
-        }
-        if (data.Count >= 32768) { await SendText(client, "HTTP/1.1 431 Request Header Fields Too Large\r\nConnection: close\r\nContent-Length: 0\r\n\r\n", handshake); return; }
-        var lines = Encoding.Latin1.GetString(data.ToArray()).Split("\r\n");
+        var (headerBytes, leftover) = await ReadHttpHeaderAsync(client, handshake).ConfigureAwait(false);
+        if (headerBytes is null) { await SendText(client, "HTTP/1.1 431 Request Header Fields Too Large\r\nConnection: close\r\nContent-Length: 0\r\n\r\n", handshake); return; }
+        Stream clientStream = leftover.Length > 0 ? new PrefixedReadStream(client, leftover) : client;
+        var lines = Encoding.Latin1.GetString(headerBytes).Split("\r\n");
         var first = lines[0].Split(' ');
         if (first.Length != 3 || first[2] is not ("HTTP/1.1" or "HTTP/1.0") || !first[0].All(char.IsAsciiLetter)) throw new IOException("HTTP请求行无效");
         var headers = new List<(string Name, string Value)>();
@@ -89,7 +86,7 @@ public sealed class ProxyEngine : IAsyncDisposable
             await using var upstream = await OpenOrHttpError(client, target.Host, target.Port, handshake).ConfigureAwait(false);
             if (upstream is null) return;
             await SendText(client, "HTTP/1.1 200 Connection Established\r\n\r\n", handshake).ConfigureAwait(false);
-            await RelayAsync(client, upstream, _stop.Token).ConfigureAwait(false);
+            await RelayAsync(clientStream, upstream, _stop.Token).ConfigureAwait(false);
         } else {
             if (!Uri.TryCreate(first[1], UriKind.Absolute, out var target) || target.Scheme != "http" || target.UserInfo.Length != 0
                 || target.Fragment.Length > 0) throw new IOException("仅支持绝对HTTP地址，HTTPS请使用CONNECT");
@@ -108,9 +105,64 @@ public sealed class ProxyEngine : IAsyncDisposable
             }
             request.Append("Host: ").Append(target.Authority).Append("\r\nConnection: close\r\n\r\n");
             await SendText(upstream, request.ToString(), handshake).ConfigureAwait(false);
-            await RelayHttpAsync(client, upstream, lengths.Length == 1 ? long.Parse(lengths[0].Value, System.Globalization.CultureInfo.InvariantCulture) : 0,
+            await RelayHttpAsync(clientStream, upstream, lengths.Length == 1 ? long.Parse(lengths[0].Value, System.Globalization.CultureInfo.InvariantCulture) : 0,
                 transfers.Length == 1, _stop.Token).ConfigureAwait(false);
         }
+    }
+
+    private static async Task<(byte[]? Header, byte[] Leftover)> ReadHttpHeaderAsync(Stream stream, CancellationToken token)
+    {
+        var buffer = new byte[32768];
+        int filled = 0;
+        while (filled < buffer.Length) {
+            int n = await stream.ReadAsync(buffer.AsMemory(filled, buffer.Length - filled), token).ConfigureAwait(false);
+            if (n == 0) throw new EndOfStreamException();
+            int searchStart = Math.Max(0, filled - 3);
+            filled += n;
+            var span = buffer.AsSpan(searchStart, filled - searchStart);
+            int idx = span.IndexOf("\r\n\r\n"u8);
+            if (idx >= 0) {
+                int headerEnd = searchStart + idx + 4;
+                var header = buffer.AsSpan(0, headerEnd).ToArray();
+                var leftover = filled > headerEnd ? buffer.AsSpan(headerEnd, filled - headerEnd).ToArray() : [];
+                return (header, leftover);
+            }
+        }
+        return (null, []);
+    }
+
+    private sealed class PrefixedReadStream(Stream inner, byte[] prefix) : Stream
+    {
+        private int _offset;
+        public override bool CanRead => inner.CanRead;
+        public override bool CanSeek => false;
+        public override bool CanWrite => inner.CanWrite;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override int Read(byte[] buffer, int offset, int count) {
+            if (_offset < prefix.Length) {
+                int take = Math.Min(count, prefix.Length - _offset);
+                Buffer.BlockCopy(prefix, _offset, buffer, offset, take);
+                _offset += take;
+                return take;
+            }
+            return inner.Read(buffer, offset, count);
+        }
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) {
+            if (_offset < prefix.Length) {
+                int take = Math.Min(buffer.Length, prefix.Length - _offset);
+                prefix.AsMemory(_offset, take).CopyTo(buffer);
+                _offset += take;
+                return ValueTask.FromResult(take);
+            }
+            return inner.ReadAsync(buffer, cancellationToken);
+        }
+        public override void Write(byte[] buffer, int offset, int count) => inner.Write(buffer, offset, count);
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default) => inner.WriteAsync(buffer, cancellationToken);
+        public override void Flush() => inner.Flush();
+        public override Task FlushAsync(CancellationToken cancellationToken) => inner.FlushAsync(cancellationToken);
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
     }
     private async Task<Stream?> OpenOrHttpError(Stream client, string host, int port, CancellationToken token)
     {

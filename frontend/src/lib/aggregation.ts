@@ -155,6 +155,13 @@ function ipv4ToUint32(ip: string): number | null {
   return (((a << 24) | (b << 16) | (c << 8) | d) >>> 0)
 }
 
+export function isRoutableIpv4(ip: string): boolean {
+  if (!isValidIpv4(ip)) return false
+  const [a, b] = ip.trim().split('.').map(Number)
+  if (a === 0 || a === 127 || (a === 169 && b === 254) || a >= 224) return false
+  return true
+}
+
 function maskToUint32(mask?: string): number {
   const value = mask ? ipv4ToUint32(mask) : null
   return value && value !== 0 ? value : 0xffffff00
@@ -162,8 +169,9 @@ function maskToUint32(mask?: string): number {
 
 export function isPoolCompatibleWithInterface(ips: string[], nic: AggregationInterfaceDto): boolean {
   if (ips.length === 0 || nic.ipv4.length === 0) return false
+  if (!ips.every(isRoutableIpv4)) return false
   const mask = maskToUint32(nic.subnet_mask)
-  const nicNums = nic.ipv4.map(ipv4ToUint32).filter((n): n is number => n !== null)
+  const nicNums = nic.ipv4.filter(isRoutableIpv4).map(ipv4ToUint32).filter((n): n is number => n !== null)
   if (nicNums.length === 0) return false
   return ips.every((ip) => {
     const num = ipv4ToUint32(ip)
@@ -176,7 +184,7 @@ export function pickActivePhysicalInterface(
   preferredName?: string,
   preferredIp?: string | null,
 ): AggregationInterfaceDto | null {
-  const usable = interfaces.filter((nic) => nic.up && nic.index > 0 && nic.ipv4.length > 0)
+  const usable = interfaces.filter((nic) => nic.up && nic.index > 0 && nic.ipv4.some(isRoutableIpv4))
   const physical = usable.filter((nic) => !nic.is_virtual)
   const pool = physical.length > 0 ? physical : usable
   if (pool.length === 0) return null
@@ -201,8 +209,10 @@ export function suggestPoolForInterface(
   count = 4,
   preferredIp?: string | null,
 ): AggregationPoolDto | null {
+  const routable = nic.ipv4.filter(isRoutableIpv4)
+  if (routable.length === 0) return null
   const cleanPref = preferredIp?.trim()
-  const anchor = (cleanPref && nic.ipv4.includes(cleanPref) ? cleanPref : nic.ipv4[0])?.trim()
+  const anchor = (cleanPref && routable.includes(cleanPref) ? cleanPref : routable[0])?.trim()
   if (!anchor || !isValidIpv4(anchor)) return null
   const parts = anchor.split('.').map(Number)
   const safeCount = Math.min(Math.max(1, Math.trunc(count)), 64)

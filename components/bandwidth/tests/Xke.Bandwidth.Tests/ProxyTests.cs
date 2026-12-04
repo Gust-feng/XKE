@@ -163,6 +163,25 @@ public sealed class ProxyTests
         var f = new EngineFixture(); using var client = await f.ConnectHttp(); await client.GetStream().WriteAsync(new byte[] { 5 });
         await f.DisposeAsync(); using var again = new TcpListener(IPAddress.Loopback, f.HttpPort); again.Start();
     }
+    [Fact] public async Task ConnectionPoolFailsOverToNextHealthySourceIp() {
+        var config = new AggregationConfig { LocalIps = ["192.0.2.10", "192.0.2.11"], HealthCheckEnabled = false };
+        var adapter = new Adapter("a", "WLAN", "Wi-Fi", 1, true, false, ["192.0.2.10", "192.0.2.11"], "255.255.255.0", "192.0.2.1");
+        using var resolver = new AddressResolver(config);
+        var tried = new List<IPAddress?>();
+        var connector = new FailFirstConnector(tried);
+        var pool = new ConnectionPool(config, adapter, resolver, connector);
+        await using var stream = await pool.ConnectAsync("198.51.100.1", 443, CancellationToken.None);
+        Assert.Equal(2, tried.Count);
+        Assert.Equal(IPAddress.Parse("192.0.2.10"), tried[0]);
+        Assert.Equal(IPAddress.Parse("192.0.2.11"), tried[1]);
+    }
+    private sealed class FailFirstConnector(List<IPAddress?> tried) : IOutboundConnector {
+        public Task<Stream> ConnectAsync(IPAddress destination, int port, IPAddress? source, int interfaceIndex, CancellationToken token) {
+            tried.Add(source);
+            if (tried.Count == 1) throw new SocketException((int)SocketError.TimedOut);
+            return Task.FromResult<Stream>(new MemoryStream());
+        }
+    }
     private static async Task<string> ReadHeader(Stream stream) {
         var bytes = new List<byte>(); var one = new byte[1];
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));

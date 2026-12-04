@@ -104,11 +104,14 @@ public sealed class ConnectionPool(AggregationConfig config, Adapter adapter, IA
         }
         // Keep mixed DNS answers on the bypass path when selecting a local address.
         addresses = addresses.Where(ip => !_bypass.MatchIp(ip)).ToArray();
-        var candidates = Counters.Where(c => c.Healthy && c.Attached && (config.MaxConnsPerIp == 0 || Interlocked.Read(ref c.Active) < config.MaxConnsPerIp)).ToArray();
-        if (candidates.Length > 0) {
-            var counter = SelectCandidate(candidates);
+        var candidates = Counters.Where(c => c.Healthy && c.Attached && (config.MaxConnsPerIp == 0 || Interlocked.Read(ref c.Active) < config.MaxConnsPerIp)).ToList();
+        var maxTries = Math.Min(candidates.Count, 3);
+        for (int attempt = 0; attempt < maxTries && candidates.Count > 0; attempt++) {
+            var counter = SelectCandidate(candidates.ToArray());
+            candidates.Remove(counter);
             if (config.MaxConnsPerIp > 0 && Interlocked.Increment(ref counter.Active) > config.MaxConnsPerIp) {
-                Interlocked.Decrement(ref counter.Active); throw new IOException("源地址并发已达上限");
+                Interlocked.Decrement(ref counter.Active);
+                continue;
             }
             if (config.MaxConnsPerIp == 0) Interlocked.Increment(ref counter.Active);
             try {
