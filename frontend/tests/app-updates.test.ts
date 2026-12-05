@@ -313,10 +313,11 @@ describe('restrained update panel states', () => {
     expect(html).toMatch(/disabled=""[^>]*>正在重启/)
     expect(html).not.toContain('更新成功')
   })
-  it('keeps project links as noopener ordinary anchors and rejects foreign/script targets', () => {
+  it('hides repository and release links from the update dialog and keeps projectLink validation strict', () => {
     const html = content('idle')
-    expect(html).toContain('href="https://github.com/Gust-feng/XKE" target="_blank" rel="noopener noreferrer"')
-    expect(html).not.toContain('window.open')
+    expect(html).not.toContain('项目主页')
+    expect(html).not.toContain('发布记录')
+    expect(html).not.toContain('github.com')
     for (const value of ['javascript:alert(1)', 'https://example.com/', 'https://github.com/Gust-feng/XKE-fake', 'https://user:pass@github.com/Gust-feng/XKE', 'http://github.com/Gust-feng/XKE']) expect(projectLink(value)).toBeNull()
     expect(projectLink('https://github.com/Gust-feng/XKE/releases/tag/v1.0.0')).toContain('/releases/tag/v1.0.0')
   })

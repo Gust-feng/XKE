@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { AppUpdateDto } from '../../api/dto'
 import type { UpdateAction, UpdateObservation } from '../../lib/app-updates'
-import { projectLink, updateActionForStatus, updateInProgress, updateProgress } from '../../lib/app-updates'
+import { updateActionForStatus, updateInProgress, updateProgress } from '../../lib/app-updates'
 import './app-updates.css'
 import { useOverlay } from '../../lib/use-overlay'
 
@@ -53,8 +53,6 @@ export function AppUpdateContent({ state, autoUpdate, desktopSupported, noUpdate
   const supported = !!data && data.status !== 'unsupported'
   const busy = pending || updateInProgress(data?.status)
   const primary = updateActionForStatus(data?.status)
-  const project = projectLink(data?.repository_url)
-  const release = projectLink(data?.release_url)
   const progress = updateProgress(data?.progress ?? 0)
   const title = action ? { check: '应用更新', download: '正在下载', apply: '正在重启' }[action]
     : data ? titles[data.status] : '应用更新'
@@ -85,10 +83,6 @@ export function AppUpdateContent({ state, autoUpdate, desktopSupported, noUpdate
       <input type="checkbox" role="switch" aria-label="自动更新应用" checked={autoUpdate} disabled={!supported || !desktopSupported || saving || data?.status === 'installing'} onChange={(event) => { void changeAutoUpdate(event.target.checked) }} />
     </label>
     <footer className="one-update-actions">
-      <div className="one-update-links">
-        {project && <a href={project} target="_blank" rel="noopener noreferrer">项目主页</a>}
-        {release && <a href={release} target="_blank" rel="noopener noreferrer">发布记录</a>}
-      </div>
       <div className="one-update-buttons">
         <button type="button" className="one-update-primary" data-result={checkedEmpty ? 'no-update' : undefined} aria-busy={data?.status === 'downloading' || undefined} disabled={busy || (!!data && !supported)} onClick={() => { if (primary) onAction(primary); else if (!data) onRefresh() }}>
           {data?.status === 'downloading'
