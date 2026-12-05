@@ -507,6 +507,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       notify('校园网配置已保存'); return true
     } catch (error) { if (epoch.current.matches(ticket)) await handleError(error); return false }
   }, [authenticated, handleError, notify, refreshNet])
+  const importNetworkExtension = useCallback(async (fileName: string, contentBase64: string) => {
+    if (!authenticated || !api.importNetworkExtension) return false
+    const ticket = epoch.current.current()
+    try {
+      const next = await api.importNetworkExtension(fileName, contentBase64)
+      if (!epoch.current.matches(ticket)) return false
+      setNetworkConfig(next)
+      void refreshNet()
+      notify(next.extension_available ? '扩展组件已导入并就绪' : (next.extension_notice || '扩展组件已导入'))
+      return true
+    } catch (error) { if (epoch.current.matches(ticket)) await handleError(error); return false }
+  }, [authenticated, handleError, notify, refreshNet])
   const readInBackground = useCallback(<T,>(signal: AbortSignal, read: () => Promise<T>): Promise<T> => {
     // HttpClient owns its timeout. Drain in-flight reads before a replacement observer starts;
     // cancelled queued work never issues another request or revives a previous workspace.
@@ -571,7 +583,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     netBusy, netError, syncing, refreshing, scheduleError, selectedWeek, weekLoaded, jobs, jobsError, networkConfig,
     aggregation, aggHistory, aggBusy, aggError, aggDialogTab, loadAggregation, toggleAggregation, openAggregation, closeAggregation, setAggregationState: acceptAggregation,
     view, sheet, toast, setView, openSheet, notify, login, connect, submitCaptcha, openAuth, cancelAuth, logout,
-    sync, selectWeek, selectTerm, refreshNet, toggleNet, connectNet, kick, updateSettings, updateNickname, loadNetworkConfig, saveNetworkConfig, refreshJobs,
+    sync, selectWeek, selectTerm, refreshNet, toggleNet, connectNet, kick, updateSettings, updateNickname, loadNetworkConfig, saveNetworkConfig, importNetworkExtension, refreshJobs,
   }
   return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>
 }

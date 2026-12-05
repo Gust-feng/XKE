@@ -17,7 +17,9 @@ public sealed record NetworkConfigPayload(
     [property: JsonPropertyName("extension_profiles")] string ExtensionProfiles = "",
     [property: JsonPropertyName("gateway")] string Gateway = "",
     [property: JsonPropertyName("mac_override")] string MacOverride = "",
-    [property: JsonPropertyName("last_ok_profile")] string LastOkProfile = "");
+    [property: JsonPropertyName("last_ok_profile")] string LastOkProfile = "",
+    [property: JsonPropertyName("extension_status")] string ExtensionStatus = "none",
+    [property: JsonPropertyName("extension_notice")] string ExtensionNotice = "");
 
 public sealed record NetworkStatusPayload(
     [property: JsonPropertyName("checked_at")] string CheckedAt,

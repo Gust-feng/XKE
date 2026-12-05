@@ -38,3 +38,14 @@ public interface INetworkExtension
     Task<NetworkExtensionConnectResult> ConnectAsync(NetworkExtensionConnectContext context, CancellationToken cancellationToken = default);
     Task<bool> DisconnectAsync(NetworkExtensionDisconnectContext context, CancellationToken cancellationToken = default);
 }
+
+public sealed record NetworkExtensionStatusInfo(string Status, string Notice);
+
+public sealed record NetworkExtensionImportResult(bool Ok, string Status, string Notice);
+
+public interface INetworkExtensionHost
+{
+    INetworkExtension? Current { get; }
+    NetworkExtensionStatusInfo InspectForStudent(string studentId);
+    Task<NetworkExtensionImportResult> ImportAsync(string fileName, byte[] content, CancellationToken cancellationToken = default);
+}

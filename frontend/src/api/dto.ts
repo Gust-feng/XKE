@@ -54,6 +54,7 @@ export interface SemesterDto {
 }
 export interface NetworkStatusDto {
   checked_at: string; campus_connected: boolean; internet_connected: boolean
+  provider?: string; provider_label?: string
   interface: { ipv4?: string }; portal: { online_user?: string; login_time?: string }
   settings: NetworkSettingsDto; message: string; operation_error?: string
   extension_available?: boolean; extension_enabled?: boolean; has_extension_profiles?: boolean
@@ -63,6 +64,7 @@ export interface NetworkConfigDto {
   settings: NetworkSettingsDto; campus_account: string
   credentials: Record<string, { account: string; password: string }>
   extension_available?: boolean; extension_enabled?: boolean
+  extension_status?: string; extension_notice?: string
   extension_profiles?: string; gateway?: string; mac_override?: string; last_ok_profile?: string
 }
 export interface ConfigDto { prelogin_mode: string; development: { host_mode: string } }

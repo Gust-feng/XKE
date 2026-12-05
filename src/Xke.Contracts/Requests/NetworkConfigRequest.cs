@@ -41,3 +41,12 @@ public sealed class NetworkConfigRequest : NetworkSettingsRequest
     [JsonPropertyName("mac_override")]
     public string? MacOverride { get; init; }
 }
+
+public sealed record NetworkExtensionImportRequest
+{
+    [JsonPropertyName("file_name")]
+    public string FileName { get; init; } = string.Empty;
+
+    [JsonPropertyName("content_base64")]
+    public string ContentBase64 { get; init; } = string.Empty;
+}

@@ -49,5 +49,12 @@ public static partial class XkeWebHostApplication
             var result = await networkService.DisconnectAsync(sessionId, context.RequestAborted);
             return Ok(result.Message, result.Payload);
         });
+
+        network.MapPost("/extension/import", async (NetworkExtensionImportRequest request, NetworkService networkService, HttpContext context) =>
+        {
+            var sessionId = ResolveSessionId(context);
+            var result = await networkService.ImportExtensionAsync(sessionId, request, context.RequestAborted);
+            return Ok(result.Message, result.Payload);
+        });
     }
 }

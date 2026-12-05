@@ -95,7 +95,8 @@ public static partial class XkeWebHostApplication
         {
             var auth = services.GetRequiredService<AuthService>();
             return new NetworkService(services.GetRequiredService<XkeDataRoot>(), services.GetRequiredService<HttpClient>(),
-                services.GetRequiredService<INetworkCommandExecutor>(), () => auth.ActiveSessionId, hostOptions.NetworkExtension);
+                services.GetRequiredService<INetworkCommandExecutor>(), () => auth.ActiveSessionId, hostOptions.NetworkExtension,
+                extensionHost: hostOptions.NetworkExtensionHost);
         });
         if (hostOptions.BandwidthClient is not null)
             builder.Services.AddSingleton(hostOptions.BandwidthClient);

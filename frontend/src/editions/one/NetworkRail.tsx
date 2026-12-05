@@ -7,9 +7,10 @@ export function NetworkRail() {
   const { net, kick, refreshNet, netBusy, sheet, openSheet } = useStore()
   const devices = net && net.devicesSupported !== false ? net.devices : []
   const on = !!net?.online && !netBusy
+  const modeTag = net?.providerLabel && net.providerLabel !== '校园网' ? ` · ${net.providerLabel}` : ''
   return <div className="one-nr">
     <section className="one-nr-account" data-on={on || undefined} aria-busy={netBusy}>
-      <h3><span className="one-k"><i className="one-k-mark" aria-hidden="true" />校园网</span><button className={`one-nr-refresh${netBusy ? ' is-loading' : ''}`} aria-label="刷新校园网信息" aria-busy={netBusy} disabled={netBusy} onClick={() => void refreshNet()}>
+      <h3><span className="one-k"><i className="one-k-mark" aria-hidden="true" />校园网{modeTag}</span><button className={`one-nr-refresh${netBusy ? ' is-loading' : ''}`} aria-label="刷新校园网信息" aria-busy={netBusy} disabled={netBusy} onClick={() => void refreshNet()}>
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
           <path d="M20 11a8 8 0 1 0-2 6" /><path d="M20 5v6h-6" />
         </svg>

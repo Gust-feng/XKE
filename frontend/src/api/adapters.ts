@@ -143,6 +143,7 @@ export function adaptNetwork(dto: NetworkStatusDto, account: string) {
     extensionAvailable: dto.extension_available ?? false,
     extensionEnabled: dto.extension_enabled ?? false,
     hasExtensionProfiles: dto.has_extension_profiles ?? false,
+    providerLabel: dto.extension_enabled ? '扩展' : (dto.provider_label || '校园网'),
     connectedAccount: dto.connected_account || '',
     macDisplay: dto.mac_display || '',
     message: dto.message, error: dto.operation_error || '', checkedAt: dto.checked_at,

@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { NetworkConfigDto, NetworkSettingsDto } from '../api/dto'
 import { networkPatch } from '../api/network-patch'
 import { useStore } from '../lib/store-context'
@@ -21,10 +21,12 @@ export function NetworkConfigBody() {
 }
 
 function NetworkConfigEditor({ config }: { config: NetworkConfigDto }) {
-  const { saveNetworkConfig, connectNet, netBusy } = useStore()
+  const { saveNetworkConfig, importNetworkExtension, connectNet, netBusy } = useStore()
   const intervalId = useId()
+  const importInputRef = useRef<HTMLInputElement>(null)
   const saved = config.settings
   const hasExtension = !!config.extension_available
+  const extNotice = !hasExtension ? (config.extension_notice ?? '').trim() : ''
   const savedExtEnabled = config.extension_enabled ?? false
   const savedGateway = config.gateway ?? ''
   const savedMac = config.mac_override ?? ''
@@ -96,6 +98,22 @@ function NetworkConfigEditor({ config }: { config: NetworkConfigDto }) {
       await connectNet?.(true)
     } finally { setBusy(false) }
   }
+  const handleImportFile = async (file: File | undefined) => {
+    if (!file || !importNetworkExtension || busy) return
+    setBusy(true)
+    try {
+      const buf = await file.arrayBuffer()
+      const bytes = new Uint8Array(buf)
+      let bin = ''
+      for (let i = 0; i < bytes.length; i += 0x8000) {
+        bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+      }
+      await importNetworkExtension(file.name, btoa(bin))
+    } finally {
+      setBusy(false)
+      if (importInputRef.current) importInputRef.current.value = ''
+    }
+  }
   const undo = () => {
     setDraft({}); setAccount(null); setPassword(''); setProbe('')
     setExtEnabled(savedExtEnabled)
@@ -130,6 +148,7 @@ function NetworkConfigEditor({ config }: { config: NetworkConfigDto }) {
           <label>密码<input className="nc-in lat" type="password" autoComplete="new-password" required={current.heartbeat_enabled && !hasSavedPassword} placeholder={hasSavedPassword ? '已保存' : ''} value={password} onChange={(event) => setPassword(event.target.value)} /></label>
         </div>
       )}
+      {!hasExtension && extNotice && <p className="nc-note" role="status">{extNotice}</p>}
       <div className="nc-sec nc-keep"><span>自动保持连接</span><SwToggle label="自动保持连接" on={current.heartbeat_enabled} onChange={(value) => set('heartbeat_enabled', value)} disabled={busy} /></div>
       <div className="nc-sec nc-interval">
         <label htmlFor={intervalId}>心跳间隔<span className="sr-only">（分钟）</span></label>
@@ -159,6 +178,12 @@ function NetworkConfigEditor({ config }: { config: NetworkConfigDto }) {
             </li>)}</ul>
             <div className="nc-add"><input aria-label="新增检测地址" className="nc-in lat" placeholder="https://…" value={probe} onChange={(event) => setProbe(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); addProbe() } }} /><button type="button" onClick={addProbe} disabled={!probe.trim()} aria-label="添加检测地址">+</button></div>
           </div>
+          {importNetworkExtension && (
+            <div className="nc-sec">
+              <input ref={importInputRef} type="file" accept=".zip,.dll" hidden onChange={(event) => { void handleImportFile(event.target.files?.[0]) }} />
+              <button type="button" className="nc-undo" disabled={busy} onClick={() => importInputRef.current?.click()}>导入扩展</button>
+            </div>
+          )}
         </div>
       </details>
     </fieldset>

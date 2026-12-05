@@ -28,6 +28,7 @@ export interface Store {
   updateNickname(nickname: string): Promise<void>
   loadNetworkConfig(): Promise<void>
   saveNetworkConfig(p: Record<string, string | number | boolean | string[]>): Promise<boolean>
+  importNetworkExtension?(fileName: string, contentBase64: string): Promise<boolean>
   refreshJobs(): Promise<void>
 }
 export const StoreContext = createContext<Store | null>(null)

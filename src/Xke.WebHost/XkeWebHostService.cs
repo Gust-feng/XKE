@@ -32,6 +32,7 @@ public sealed class XkeWebHostService : IAsyncDisposable
             BandwidthComponent = _options.BandwidthComponent,
             BandwidthClient = _options.BandwidthClient,
             NetworkExtension = _options.NetworkExtension,
+            NetworkExtensionHost = _options.NetworkExtensionHost,
             CaptchaRecognizer = _options.CaptchaRecognizer,
             AppUpdates = _options.AppUpdates,
             AllowedFrontendOrigins = _options.AllowedFrontendOrigins,

@@ -29,6 +29,7 @@ public sealed class NetworkService : INetworkMaintenance, IDisposable
     private readonly INetworkCommandExecutor _commandExecutor;
     private readonly Func<string?>? _activeSession;
     private readonly INetworkExtension? _extension;
+    private readonly INetworkExtensionHost? _extensionHost;
     private readonly Func<string, int, CancellationToken, Task<bool>> _tcpProbe;
     private readonly object _observationLock = new();
     private (string Session, bool Connected)? _observation;
@@ -52,18 +53,25 @@ public sealed class NetworkService : INetworkMaintenance, IDisposable
         INetworkCommandExecutor commandExecutor,
         Func<string?>? activeSession = null,
         INetworkExtension? extension = null,
-        Func<string, int, CancellationToken, Task<bool>>? tcpFallbackProbe = null)
+        Func<string, int, CancellationToken, Task<bool>>? tcpFallbackProbe = null,
+        INetworkExtensionHost? extensionHost = null)
     {
         _dataRoot = dataRoot;
         _httpClient = httpClient;
         _commandExecutor = commandExecutor;
         _activeSession = activeSession;
         _extension = extension;
+        _extensionHost = extensionHost;
         _tcpProbe = tcpFallbackProbe ?? DefaultTcpProbeAsync;
     }
 
+    private INetworkExtension? ActiveExtension => _extensionHost?.Current ?? _extension;
+
     private bool IsExtensionAuthorized(NetworkContext context)
-        => _extension is not null && SafeIsAuthorized(_extension, context.StudentStore.StudentId);
+    {
+        var ext = ActiveExtension;
+        return ext is not null && SafeIsAuthorized(ext, context.StudentStore.StudentId);
+    }
 
     private static bool SafeIsAuthorized(INetworkExtension extension, string studentId)
     {
@@ -97,23 +105,24 @@ public sealed class NetworkService : INetworkMaintenance, IDisposable
         context.StudentStore.SavePreferences(updatedSettings);
         SaveProviderCredentials(context.StudentStore, request);
 
+        var ext = ActiveExtension;
         var extensionActive = IsExtensionAuthorized(context);
-        if (extensionActive)
+        if (extensionActive && ext is not null)
         {
-            if (request.Gateway is not null && !_extension!.IsValidGateway(request.Gateway))
+            if (request.Gateway is not null && !ext.IsValidGateway(request.Gateway))
                 throw new NetworkException(400, "网关地址格式无效");
 
             if (request.MacOverride is not null && !string.IsNullOrWhiteSpace(request.MacOverride)
-                && _extension!.CleanMac(request.MacOverride).Length != 12)
+                && ext.CleanMac(request.MacOverride).Length != 12)
                 throw new NetworkException(400, "MAC 地址需为 12 位十六进制字符");
         }
 
-        if (extensionActive && (request.ExtensionEnabled.HasValue || request.ExtensionProfiles is not null || request.Gateway is not null || request.MacOverride is not null))
+        if (extensionActive && ext is not null && (request.ExtensionEnabled.HasValue || request.ExtensionProfiles is not null || request.Gateway is not null || request.MacOverride is not null))
         {
             var currentExt = context.StudentStore.NetworkCredentials().LoadNetworkExtension() ?? new StoredNetworkExtensionDocument();
             var nextMac = request.MacOverride is null
                 ? currentExt.MacOverride
-                : string.IsNullOrWhiteSpace(request.MacOverride) ? string.Empty : _extension!.CleanMac(request.MacOverride);
+                : string.IsNullOrWhiteSpace(request.MacOverride) ? string.Empty : ext.CleanMac(request.MacOverride);
             context.StudentStore.NetworkCredentials().SaveNetworkExtension(new StoredNetworkExtensionDocument
             {
                 Enabled = request.ExtensionEnabled ?? currentExt.Enabled,
@@ -162,7 +171,7 @@ public sealed class NetworkService : INetworkMaintenance, IDisposable
             if (string.IsNullOrWhiteSpace(account) || string.IsNullOrWhiteSpace(localIp))
                 throw new NetworkException(400, "当前未记录可注销的校园网会话");
 
-            await _extension!.DisconnectAsync(new NetworkExtensionDisconnectContext(
+            await ActiveExtension!.DisconnectAsync(new NetworkExtensionDisconnectContext(
                 extDoc.Gateway, context.Settings.Network.PortalUrl, localIp, account, SendHttpForExtensionAsync), cancellationToken).ConfigureAwait(false);
 
             context.StudentStore.NetworkCredentials().SaveNetworkExtension(new StoredNetworkExtensionDocument
@@ -260,6 +269,20 @@ public sealed class NetworkService : INetworkMaintenance, IDisposable
             var extDoc = context.StudentStore.NetworkCredentials().LoadNetworkExtension() ?? new StoredNetworkExtensionDocument();
             if (extDoc.Enabled)
             {
+                if (background)
+                {
+                    var message = "扩展模式需手动点击开启，未自动连接";
+                    status = WithMaintainFields(status, provider, "none", [], message);
+                    RecordNetworkAuth(context.StudentStore, provider, context.Session.User, false, status, [], message);
+                    return (message, status);
+                }
+                if (!request.Force)
+                {
+                    var message = "扩展模式请在连接设置中点击「开启」";
+                    status = WithMaintainFields(status, provider, "none", [], message) with { OperationError = message };
+                    RecordNetworkAuth(context.StudentStore, provider, context.Session.User, false, status, [], message);
+                    return (message, status);
+                }
                 return await MaintainWithExtensionAsync(context, settings, provider, extDoc, revision, sessionId, background, cancellationToken).ConfigureAwait(false);
             }
         }
@@ -316,7 +339,7 @@ public sealed class NetworkService : INetworkMaintenance, IDisposable
         bool background,
         CancellationToken cancellationToken)
     {
-        var ext = _extension!;
+        var ext = ActiveExtension!;
         void ValidateExtension()
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -390,7 +413,14 @@ public sealed class NetworkService : INetworkMaintenance, IDisposable
         var store = context.StudentStore.NetworkCredentials();
         var credentials = BuildCredentialBundle(context.StudentStore);
         var extDoc = store.LoadNetworkExtension() ?? new StoredNetworkExtensionDocument();
+        var ext = ActiveExtension;
         var available = IsExtensionAuthorized(context);
+        var statusInfo = _extensionHost?.InspectForStudent(context.StudentStore.StudentId)
+            ?? (available
+                ? new NetworkExtensionStatusInfo("ready", string.Empty)
+                : ext is not null
+                    ? new NetworkExtensionStatusInfo("unauthorized", "扩展未适配当前学号")
+                    : new NetworkExtensionStatusInfo("none", string.Empty));
 
         return new NetworkConfigPayload(
             Settings: context.Settings.Network,
@@ -402,7 +432,39 @@ public sealed class NetworkService : INetworkMaintenance, IDisposable
             ExtensionProfiles: string.Empty,
             Gateway: available ? extDoc.Gateway : string.Empty,
             MacOverride: available ? extDoc.MacOverride : string.Empty,
-            LastOkProfile: available ? _extension!.MaskProfile(extDoc.LastOkProfile) : string.Empty);
+            LastOkProfile: available && ext is not null ? ext.MaskProfile(extDoc.LastOkProfile) : string.Empty,
+            ExtensionStatus: statusInfo.Status,
+            ExtensionNotice: statusInfo.Notice);
+    }
+
+    public async Task<(string Message, NetworkConfigPayload Payload)> ImportExtensionAsync(
+        string sessionId,
+        NetworkExtensionImportRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var context = LoadContext(sessionId);
+        if (_extensionHost is null)
+            throw new NetworkException(501, "当前运行模式不支持导入扩展组件");
+        if (string.IsNullOrWhiteSpace(request.FileName) || string.IsNullOrWhiteSpace(request.ContentBase64))
+            throw new NetworkException(400, "请选择有效的扩展文件（.zip 或 .dll）");
+
+        byte[] bytes;
+        try { bytes = Convert.FromBase64String(request.ContentBase64); }
+        catch (FormatException) { throw new NetworkException(400, "扩展文件编码无效"); }
+
+        if (bytes.Length == 0 || bytes.Length > 16 * 1024 * 1024)
+            throw new NetworkException(400, "扩展文件大小须在 16 MB 以内");
+
+        var importResult = await _extensionHost.ImportAsync(request.FileName, bytes, cancellationToken).ConfigureAwait(false);
+        if (!importResult.Ok)
+            throw new NetworkException(400, string.IsNullOrWhiteSpace(importResult.Notice) ? "扩展组件导入失败" : importResult.Notice);
+
+        var refreshed = LoadContext(sessionId);
+        var payload = BuildConfigPayload(refreshed);
+        var message = payload.ExtensionAvailable
+            ? "扩展组件已导入并就绪"
+            : string.IsNullOrWhiteSpace(payload.ExtensionNotice) ? "扩展组件已导入" : payload.ExtensionNotice;
+        return (message, payload);
     }
 
     private async Task<(int StatusCode, string Body)> SendHttpForExtensionAsync(string url, HttpMethod method, CancellationToken cancellationToken)
@@ -523,10 +585,11 @@ public sealed class NetworkService : INetworkMaintenance, IDisposable
         var settings = context.Settings.Network;
         var credStore = context.StudentStore.NetworkCredentials();
         var extDoc = credStore.LoadNetworkExtension() ?? new StoredNetworkExtensionDocument();
+        var ext = ActiveExtension;
         var extensionAvailable = IsExtensionAuthorized(context);
         var extensionEnabled = extensionAvailable && extDoc.Enabled;
-        var gatewayUri = extensionEnabled
-            ? (_extension!.ResolveGatewayUri(extDoc.Gateway, settings.PortalUrl) ?? new Uri(settings.PortalUrl))
+        var gatewayUri = extensionEnabled && ext is not null
+            ? (ext.ResolveGatewayUri(extDoc.Gateway, settings.PortalUrl) ?? new Uri(settings.PortalUrl))
             : new Uri(settings.PortalUrl);
 
         var campusConnected = await PingPortalAsync(gatewayUri, cancellationToken).ConfigureAwait(false);
@@ -541,16 +604,16 @@ public sealed class NetworkService : INetworkMaintenance, IDisposable
         var hasExtensionProfiles = extensionAvailable;
         var connectedAccount = string.Empty;
         var macDisplay = string.Empty;
-        if (extensionEnabled)
+        if (extensionEnabled && ext is not null)
         {
             var portalUser = Text(portal.GetValueOrDefault("online_user"));
             connectedAccount = !string.IsNullOrWhiteSpace(portalUser)
-                ? _extension!.MaskProfile(portalUser)
-                : internetConnected ? _extension!.MaskProfile(extDoc.LastOkProfile) : string.Empty;
+                ? ext.MaskProfile(portalUser)
+                : internetConnected ? ext.MaskProfile(extDoc.LastOkProfile) : string.Empty;
             macDisplay = !string.IsNullOrWhiteSpace(extDoc.LastConnectedMac)
-                ? _extension!.FormatMac(extDoc.LastConnectedMac)
-                : _extension!.CleanMac(extDoc.MacOverride) is { Length: 12 } ov
-                    ? _extension!.FormatMac(ov)
+                ? ext.FormatMac(extDoc.LastConnectedMac)
+                : ext.CleanMac(extDoc.MacOverride) is { Length: 12 } ov
+                    ? ext.FormatMac(ov)
                     : "随机生成";
         }
         var disconnectSupported = extensionEnabled && internetConnected && (!string.IsNullOrWhiteSpace(extDoc.LastOkProfile) || !string.IsNullOrWhiteSpace(Text(portal.GetValueOrDefault("online_user"))));

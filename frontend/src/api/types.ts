@@ -80,6 +80,7 @@ export interface NetStatus {
   extensionAvailable?: boolean
   extensionEnabled?: boolean
   hasExtensionProfiles?: boolean
+  providerLabel?: string
   connectedAccount?: string
   macDisplay?: string
   message?: string
@@ -151,6 +152,7 @@ export interface Api {
   updateNickname(nickname: string): Promise<import('./dto').StudentDto>
   getNetworkConfig(): Promise<import('./dto').NetworkConfigDto>
   saveNetworkConfig(patch: Record<string, string | number | boolean | string[]>): Promise<import('./dto').NetworkConfigDto>
+  importNetworkExtension?(fileName: string, contentBase64: string): Promise<import('./dto').NetworkConfigDto>
   getCaptchaRecognition(signal?: AbortSignal): Promise<import('./dto').CaptchaRecognitionDto>
   getJobs(signal?: AbortSignal): Promise<{ network: import('./dto').JobStateDto; schedule: import('./dto').JobStateDto }>
 

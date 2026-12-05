@@ -236,6 +236,12 @@ export class RuntimeApi implements Api {
   saveNetworkConfig(patch: Record<string, string | number | boolean | string[]>) {
     return this.http.request<NetworkConfigDto>('/api/network/config', patch)
   }
+  importNetworkExtension(fileName: string, contentBase64: string) {
+    return this.http.request<NetworkConfigDto>('/api/network/extension/import', {
+      file_name: fileName,
+      content_base64: contentBase64,
+    })
+  }
   getCaptchaRecognition(signal?: AbortSignal) { return this.read<import('./dto').CaptchaRecognitionDto>('/api/auth/captcha-recognition', signal) }
   async getJobs(signal?: AbortSignal) {
     const [network, schedule] = await Promise.allSettled([

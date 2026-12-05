@@ -71,10 +71,12 @@ public partial class App : System.Windows.Application
             Shutdown();
             return;
         }
+        var extensionHost = NetworkExtensionDeployment.CreateHost(AppContext.BaseDirectory, _dataRoot.RootPath);
         _webHostService = new XkeWebHostService(new XkeWebHostOptions
         {
             HostMode = "desktop-webview",
-            NetworkExtension = NetworkExtensionDeployment.TryLoad(AppContext.BaseDirectory, _dataRoot.RootPath),
+            NetworkExtension = extensionHost.Current,
+            NetworkExtensionHost = extensionHost,
             BandwidthComponent = BandwidthDeployment.Resolve(AppContext.BaseDirectory, _dataRoot.RootPath),
             CaptchaRecognizer = new Xke.DesktopHost.Captcha.DesktopCaptchaRecognizer(),
             AppUpdates = _appUpdates,
