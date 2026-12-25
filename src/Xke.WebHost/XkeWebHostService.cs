@@ -29,8 +29,6 @@ public sealed class XkeWebHostService : IAsyncDisposable
         var launchOptions = new XkeWebHostOptions
         {
             HostMode = _options.HostMode,
-            BandwidthComponent = _options.BandwidthComponent,
-            BandwidthClient = _options.BandwidthClient,
             NetworkExtension = _options.NetworkExtension,
             NetworkExtensionHost = _options.NetworkExtensionHost,
             CaptchaRecognizer = _options.CaptchaRecognizer,

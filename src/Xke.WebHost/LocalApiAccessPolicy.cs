@@ -41,9 +41,6 @@ public static class LocalApiAccessPolicy
 
         // Browsers cannot attach the token itself to a CORS preflight. CORS still
         // controls allowed methods/headers; the actual operation requires proof below.
-        var aggregation = request.Path.StartsWithSegments("/api/network/aggregation", StringComparison.OrdinalIgnoreCase);
-        if (aggregation && !string.Equals(hostMode?.Trim(), "desktop-webview", StringComparison.OrdinalIgnoreCase))
-            return Forbid(context);
         if (HttpMethods.IsOptions(request.Method)
             || !string.Equals(hostMode?.Trim(), "desktop-webview", StringComparison.OrdinalIgnoreCase))
         {
@@ -55,8 +52,9 @@ public static class LocalApiAccessPolicy
         var requiresDesktopToken =
             string.Equals(path, "/api/desktop/auth-bootstrap", StringComparison.OrdinalIgnoreCase)
             || string.Equals(path, "/api/desktop/settings", StringComparison.OrdinalIgnoreCase)
-            || request.Path.StartsWithSegments("/api/app/updates", StringComparison.OrdinalIgnoreCase)
-            || aggregation;
+            || request.Path.StartsWithSegments("/api/academics", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(path, "/api/activity-log", StringComparison.OrdinalIgnoreCase)
+            || request.Path.StartsWithSegments("/api/app/updates", StringComparison.OrdinalIgnoreCase);
 
         if (!requiresDesktopToken)
             return true;

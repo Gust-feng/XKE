@@ -4,6 +4,8 @@ using Xke.Security;
 
 namespace Xke.Storage;
 
+public sealed record ScheduleRefreshCheckpoint(string Mode, string DailyTime, int IntervalHours, DateTimeOffset NextRunAt);
+
 public sealed class XkeStudentStore
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -30,6 +32,19 @@ public sealed class XkeStudentStore
     public string InfoDirectory => Path.Combine(StudentDirectory, "info");
     public string NetworkInfoDirectory => Path.Combine(InfoDirectory, "network");
     public string NetworkAuthHistoryPath => Path.Combine(InfoDirectory, "network_auth_history.json");
+    private string RefreshPath => Path.Combine(InfoDirectory, "schedule_refresh.json");
+
+    public ScheduleRefreshCheckpoint? LoadRefreshCheckpoint() => ReadBusinessJson<ScheduleRefreshCheckpoint>(RefreshPath);
+
+    public void SaveRefreshCheckpoint(ScheduleRefreshCheckpoint? checkpoint)
+    {
+        if (checkpoint is null)
+        {
+            if (File.Exists(RefreshPath)) File.Delete(RefreshPath);
+            return;
+        }
+        AtomicFile.WriteText(RefreshPath, JsonSerializer.Serialize(checkpoint, JsonOptions));
+    }
 
     public StudentProfileDocument? LoadProfile()
     {
@@ -38,9 +53,26 @@ public sealed class XkeStudentStore
 
     public string SaveProfile(StudentProfileDocument profile)
     {
-        EnsureDirectory();
-        AtomicFile.WriteText(ProfilePath, JsonSerializer.Serialize(profile, JsonOptions));
-        return _root.RelativePath(ProfilePath);
+        lock (_root.PreferencesGate)
+        {
+            AtomicFile.WriteText(ProfilePath, JsonSerializer.Serialize(profile, JsonOptions));
+            return _root.RelativePath(ProfilePath);
+        }
+    }
+
+    public T CommitInitialization<T>(string user, Func<T> commit)
+    {
+        lock (_root.PreferencesGate)
+            return AtomicFile.WithRollback([ProfilePath, PreferencesPath,
+                _root.Credentials().GetPath(user), _root.JwSessions().GetPath(user)], commit);
+    }
+
+    public T CommitNetworkSettings<T>(IEnumerable<string> providers, bool includeExtension, Func<T> commit)
+    {
+        var credentials = NetworkCredentials();
+        var paths = providers.Select(credentials.GetPath).Append(PreferencesPath);
+        if (includeExtension) paths = paths.Append(credentials.GetNetworkExtensionPath());
+        lock (_root.PreferencesGate) return AtomicFile.WithRollback(paths, commit);
     }
 
     public AppSettingsDocument? LoadPreferences()
@@ -48,11 +80,24 @@ public sealed class XkeStudentStore
         return ReadBusinessJson<AppSettingsDocument>(PreferencesPath);
     }
 
+    // Both account preferences and network configuration patch the same document.
+    public AppSettingsDocument UpdatePreferences(Func<AppSettingsDocument?, AppSettingsDocument> update)
+    {
+        lock (_root.PreferencesGate)
+        {
+            var next = update(LoadPreferences());
+            SavePreferences(next);
+            return next;
+        }
+    }
+
     public string SavePreferences(AppSettingsDocument settings)
     {
-        EnsureDirectory();
-        AtomicFile.WriteText(PreferencesPath, JsonSerializer.Serialize(settings, JsonOptions));
-        return _root.RelativePath(PreferencesPath);
+        lock (_root.PreferencesGate)
+        {
+            AtomicFile.WriteText(PreferencesPath, JsonSerializer.Serialize(settings, JsonOptions));
+            return _root.RelativePath(PreferencesPath);
+        }
     }
 
     public string? GetAvatarPath()

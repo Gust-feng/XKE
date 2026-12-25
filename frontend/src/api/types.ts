@@ -107,7 +107,10 @@ export interface Settings {
   autoUpdate: boolean
   launchAtLogin: boolean
   desktopSupported?: boolean
+  desktopUnavailable?: boolean
   startupRegistered?: boolean | null
+  startupAllowed?: boolean | null
+  startupManagedElsewhere?: boolean
   silentStartup?: boolean
   closeToTray?: boolean
   inactiveCourseMode?: 'dim' | 'hide'
@@ -120,6 +123,29 @@ export interface Settings {
   themeValue?: string
 }
 
+export interface ExamEntry {
+  course: string; time: string; room: string; category: string; campus: string; seat: string
+  week: string; weekday: string; periods: string
+}
+export interface ScheduleAdjustment {
+  course: string; kind: string; status: string; weeks: string
+  before_time: string; before_room: string; after_weeks: string; after_time: string; after_room: string
+}
+export interface GradeEntry {
+  course: string; score: string; mark: string; credits: string; points: string; category: string
+}
+export interface CreditProgress { category: string; required: number; earned: number }
+export interface AcademicReports {
+  exams: ExamEntry[]; 'classroom-exams': ExamEntry[]; adjustments: ScheduleAdjustment[]
+  grades: GradeEntry[]; credits: CreditProgress[]
+}
+export type AcademicReport = keyof AcademicReports
+
+export type ActivityKind = 'AppStarted' | 'WeekUpdated' | 'SemesterUpdated' | 'ScheduleSynced' | 'AdjustmentsUpdated' | 'ScheduleFailed' | 'ScheduleNeedsLogin'
+  | 'NetworkRestored' | 'NetworkOnline' | 'NetworkDisconnected' | 'NetworkDisconnectRequested' | 'NetworkFailed' | 'LessonReminder'
+export type ActivityOrigin = 'Startup' | 'OnDemand' | 'Background'
+export interface ActivityLogEntry { at: string; kind: ActivityKind; origin: ActivityOrigin; term: string; week: number | null; count: number; operation_id?: string }
+
 /** UI API boundary, implemented by HTTP runtime or explicit preview. */
 export interface Api {
   readonly preview: boolean
@@ -127,16 +153,19 @@ export interface Api {
   clearSession(): void
   bootstrap(): Promise<Workspace | null>
   login(user: string, password: string): Promise<AuthResult>
-  connect(): Promise<AuthResult>
+  connect(renew?: boolean): Promise<AuthResult>
   session(): Promise<Workspace>
   logout(): Promise<void>
   submitCaptcha(challenge: Captcha, code: string): Promise<AuthResult | Schedule>
   /** Cancels queued/follow-up reads and discards late responses; issued HTTP requests drain normally. */
   getSchedule(week?: number, term?: string, signal?: AbortSignal): Promise<Schedule>
-  syncSchedule(week?: number, term?: string): Promise<Schedule | Captcha>
+  getLocalWeeks(term: string, signal?: AbortSignal): Promise<Schedule[]>
+  syncSchedule(week?: number, term?: string, operationId?: string): Promise<Schedule | Captcha>
   getLocalSemester(term?: string, context?: Schedule | null, signal?: AbortSignal): Promise<Schedule>
-  getSemester(term?: string, context?: Schedule | null): Promise<Schedule>
+  getSemester(term?: string, context?: Schedule | null, operationId?: string): Promise<Schedule>
 
+  getActivityLog(signal?: AbortSignal): Promise<ActivityLogEntry[]>
+  getAcademicReport<K extends AcademicReport>(report: K, term?: string, signal?: AbortSignal, refresh?: boolean): Promise<AcademicReports[K]>
   getNetStatus(): Promise<NetStatus>
   netLogin(force?: boolean): Promise<NetStatus>
   netLogout(): Promise<NetStatus>
@@ -154,17 +183,7 @@ export interface Api {
   saveNetworkConfig(patch: Record<string, string | number | boolean | string[]>): Promise<import('./dto').NetworkConfigDto>
   importNetworkExtension?(fileName: string, contentBase64: string): Promise<import('./dto').NetworkConfigDto>
   getCaptchaRecognition(signal?: AbortSignal): Promise<import('./dto').CaptchaRecognitionDto>
-  getJobs(signal?: AbortSignal): Promise<{ network: import('./dto').JobStateDto; schedule: import('./dto').JobStateDto }>
-
-  getAggregationState?(signal?: AbortSignal): Promise<import('./dto').AggregationStateDto>
-  getAggregationConfig?(signal?: AbortSignal): Promise<import('./dto').AggregationConfigBundleDto>
-  saveAggregationConfig?(config: import('./dto').AggregationConfigDto): Promise<import('./dto').AggregationConfigBundleDto>
-  startAggregation?(): Promise<import('./dto').AggregationStateDto>
-  stopAggregation?(): Promise<import('./dto').AggregationStateDto>
-  applyAggregationIps?(interfaceName: string, ips: string[]): Promise<import('./dto').AggregationIpActionDto>
-  cleanAggregationIps?(interfaceName: string): Promise<import('./dto').AggregationIpActionDto>
-  checkAggregation?(interfaceName?: string, ips?: string[]): Promise<import('./dto').AggregationCheckResultDto>
-  setAggregationSysProxy?(enabled: boolean): Promise<import('./dto').AggregationStateDto>
+  getJobs(signal?: AbortSignal): Promise<{ network: import('./dto').JobStateDto | null; schedule: import('./dto').JobStateDto | null }>
 }
 
 export interface Workspace {

@@ -7,6 +7,47 @@ namespace Xke.WebHost.Tests;
 public sealed class ScheduleRefreshSchedulerTests
 {
     [Fact]
+    public async Task IntervalSurvivesRestartAndDoesNotReuseAnotherStudentsCheckpoint()
+    {
+        using var data = new TemporaryDirectory();
+        var root = new Xke.Storage.XkeDataRoot(data.RootPath);
+        var student = root.ForStudent("A");
+        var clock = new TestClock();
+        var refresh = new RefreshClient();
+        var settings = new ScheduleSettingsDocument { AutoRefreshEnabled = true, AutoRefreshMode = "interval", AutoRefreshIntervalHours = 4 };
+        await new ScheduleRefreshScheduler(refresh, clock).RunDueAsync("session1", settings, default, student);
+        clock.Advance(TimeSpan.FromHours(3));
+        await new ScheduleRefreshScheduler(refresh, clock).RunDueAsync("session2", settings, default, student);
+        clock.Advance(TimeSpan.FromHours(2));
+        await new ScheduleRefreshScheduler(refresh, clock).RunDueAsync("other", settings, default, root.ForStudent("B"));
+        Assert.Equal(0, refresh.Calls);
+        await new ScheduleRefreshScheduler(refresh, clock).RunDueAsync("session3", settings, default, student);
+        await new ScheduleRefreshScheduler(refresh, clock).RunDueAsync("session4", settings, default, student);
+        Assert.Equal(1, refresh.Calls);
+        Assert.DoesNotContain("session", File.ReadAllText(Path.Combine(student.InfoDirectory, "schedule_refresh.json")));
+    }
+
+    [Fact]
+    public async Task LateDailyStartRunsOnceAndNeverReplaysSeveralDays()
+    {
+        using var data = new TemporaryDirectory();
+        var student = new Xke.Storage.XkeDataRoot(data.RootPath).ForStudent("A");
+        var clock = new TestClock();
+        clock.Advance(TimeSpan.FromHours(2));
+        var refresh = new RefreshClient();
+        var settings = new ScheduleSettingsDocument { AutoRefreshEnabled = true, AutoRefreshMode = "daily", AutoRefreshDailyTime = "09:00" };
+        await new ScheduleRefreshScheduler(refresh, clock).RunDueAsync("a", settings, default, student);
+        await new ScheduleRefreshScheduler(refresh, clock).RunDueAsync("b", settings, default, student);
+        Assert.Equal(1, refresh.Calls);
+        clock.Advance(TimeSpan.FromDays(4));
+        var scheduler = new ScheduleRefreshScheduler(refresh, clock);
+        await scheduler.RunDueAsync("c", settings, default, student);
+        Assert.Equal(2, refresh.Calls);
+        await scheduler.RunDueAsync("c", new ScheduleSettingsDocument { AutoRefreshEnabled = false }, default, student);
+        Assert.Null(student.LoadRefreshCheckpoint());
+    }
+
+    [Fact]
     public async Task IntervalScheduler_WaitsForConfiguredTimeAndStopsWhenDisabled()
     {
         var clock = new TestClock();

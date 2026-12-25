@@ -23,19 +23,25 @@ export async function readScheduleCache(api: Pick<Api, 'getSchedule' | 'getLocal
     try {
       const result = await read()
       signal.throwIfAborted()
-      if (result.term.id !== term) throw new Error('本地课表学期不一致，已保留当前课表')
       return result
     } catch (error) {
       if (error instanceof ApiError && error.status === 404) return null
       throw error
     }
   }
-  const latest = await local(() => api.getSchedule(undefined, term, signal))
-  const semester = await local(() => api.getLocalSemester(term, latest || context, signal))
-  const selected = selectedWeek !== undefined && selectedWeek !== latest?.viewedWeek
-    ? await local(() => api.getSchedule(selectedWeek, term, signal)) : null
+  // A background refresh targets the school's current week, even while the user is reading history.
+  const latest = await local(() => api.getSchedule(undefined, undefined, signal))
+  const active = latest?.term.id || term
+  const changed = active !== term
+  if (changed && (!/^\d{4}-\d{4}-[12]$/.test(active) || active < term))
+    throw new Error('本地课表学期不一致，已保留当前课表')
+  const semester = await local(() => api.getLocalSemester(active, latest || context, signal))
+  const selected = !changed && selectedWeek !== undefined && selectedWeek !== latest?.viewedWeek
+    ? await local(() => api.getSchedule(selectedWeek, active, signal)) : null
+  if ([latest, semester, selected].some((item) => item && item.term.id !== active))
+    throw new Error('本地课表学期不一致，已保留当前课表')
   if (selected && selected.viewedWeek !== selectedWeek) throw new Error('本地课表周次不一致，已保留当前课表')
-  return { semester, weeks: [latest, selected].filter((week): week is Schedule => week !== null) }
+  return { active, semester, weeks: [latest, selected].filter((week): week is Schedule => week !== null) }
 }
 
 interface ObserverOptions {
@@ -68,7 +74,7 @@ export function observeScheduleJobs(options: ObserverOptions) {
         if (!valid()) return
         options.onJobs(jobs)
         const job = jobs.schedule
-        if (job.last_run_at && !job.last_error && !job.requires_login && options.appliedRun() !== job.last_run_at) {
+        if (job?.last_run_at && !job.last_error && !job.requires_login && options.appliedRun() !== job.last_run_at) {
           const loaded = await options.reload(request.signal)
           if (valid() && loaded) options.onAppliedRun(job.last_run_at)
         }

@@ -126,7 +126,7 @@ internal static class WebHostTestServer
         {
             HostMode = hostMode,
             DesktopRequestToken = hostMode == "desktop-webview" ? "synthetic-desktop-capability" : null,
-            RuntimeChannel = "dotnet8-test",
+            RuntimeChannel = "dotnet10-test",
             WebRootPath = webRootPath,
             EnableBackgroundTasks = false,
             ScheduleApiOptions = new Xke.Core.Schedule.ScheduleApiOptions(),

@@ -42,6 +42,7 @@ public sealed class XkeNetworkCredentialStore
     public string Save(StoredNetworkCredentialDocument document)
     {
         var path = GetPath(document.Provider);
+        lock (_root.PreferencesGate)
         lock (GetFileGate(path)) AtomicFile.Write(path, temporary => _protectedJson.Write(temporary, document));
         return _root.RelativePath(path);
     }
@@ -71,6 +72,7 @@ public sealed class XkeNetworkCredentialStore
     public string SaveNetworkExtension(StoredNetworkExtensionDocument document)
     {
         var path = GetNetworkExtensionPath();
+        lock (_root.PreferencesGate)
         lock (GetFileGate(path)) AtomicFile.Write(path, temporary => _protectedJson.Write(temporary, document));
         return _root.RelativePath(path);
     }

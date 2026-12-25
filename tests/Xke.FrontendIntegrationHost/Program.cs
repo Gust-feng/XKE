@@ -183,6 +183,6 @@ internal sealed class OfflineCommands : INetworkCommandExecutor
 internal sealed class InMemoryStartupRegistrar : IDesktopStartupRegistrar
 {
     private bool _enabled;
-    public bool? GetRegistrationState() => _enabled;
+    public StartupRegistration GetRegistrationState() => new(_enabled, true);
     public void SetRegistrationState(bool enabled) => _enabled = enabled;
 }

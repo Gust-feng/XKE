@@ -12,6 +12,7 @@ using Xke.Contracts.Enums;
 using Xke.Contracts.Requests;
 using Xke.Contracts.Responses;
 using Xke.Core.Auth;
+using Xke.Core.Academics;
 using Xke.Core.Auth.Jw;
 using Xke.Core.Desktop;
 using Xke.Core.Runtime;
@@ -73,8 +74,11 @@ public static partial class XkeWebHostApplication
             services.GetRequiredService<XkeDataRoot>(),
             services.GetRequiredService<ScheduleService>(),
             services.GetRequiredService<TraditionalJwSessionRuntimeStore>(),
-            hostOptions.JwLoginProtocolFactory, services.GetRequiredService<AutomaticCaptchaLogin>()));
+            hostOptions.JwLoginProtocolFactory, services.GetRequiredService<AutomaticCaptchaLogin>(),
+            desktop: IsDesktopWebViewHostMode(hostOptions.HostMode)));
         builder.Services.AddSingleton<JwCaptchaChallengeStore>();
+        builder.Services.AddSingleton(services => new AcademicRecordsService(
+            services.GetRequiredService<XkeDataRoot>(), () => services.GetRequiredService<AuthService>().ActiveSessionId));
         builder.Services.AddSingleton<IJwCaptchaSolver, ManualCaptchaSolver>();
         builder.Services.AddSingleton(_ => new ScheduleService(
             _.GetRequiredService<XkeDataRoot>(),
@@ -98,14 +102,6 @@ public static partial class XkeWebHostApplication
                 services.GetRequiredService<INetworkCommandExecutor>(), () => auth.ActiveSessionId, hostOptions.NetworkExtension,
                 extensionHost: hostOptions.NetworkExtensionHost);
         });
-        if (hostOptions.BandwidthClient is not null)
-            builder.Services.AddSingleton(hostOptions.BandwidthClient);
-        else if (hostOptions.BandwidthComponent is not null)
-            builder.Services.AddSingleton<Xke.WebHost.Bandwidth.IBandwidthComponentClient>(_ => new Xke.WebHost.Bandwidth.BandwidthComponentClient(hostOptions.BandwidthComponent));
-        builder.Services.AddSingleton(services => new Xke.WebHost.Bandwidth.BandwidthBridge(
-            services.GetRequiredService<AuthService>(), services.GetRequiredService<NetworkService>(),
-            services.GetService<Xke.WebHost.Bandwidth.IBandwidthComponentClient>()));
-        builder.Services.AddHostedService(services => services.GetRequiredService<Xke.WebHost.Bandwidth.BandwidthBridge>());
         builder.Services.AddSingleton<INetworkMaintenance>(services => services.GetRequiredService<NetworkService>());
         builder.Services.AddSingleton<TimeProvider>(TimeProvider.System);
         builder.Services.AddSingleton<NetworkMaintenanceScheduler>();
@@ -247,8 +243,12 @@ public static partial class XkeWebHostApplication
         MapDesktopRoutes(app);
         MapAuthRoutes(app);
         MapScheduleRoutes(app);
+        if (IsDesktopWebViewHostMode(app.Services.GetRequiredService<XkeWebHostOptions>().HostMode))
+        {
+            MapAcademicRoutes(app);
+            MapActivityLogRoutes(app);
+        }
         MapNetworkRoutes(app);
-        MapBandwidthRoutes(app);
 
         app.MapFallback(async (HttpContext context, XkeResolvedPaths paths) =>
         {
@@ -428,11 +428,12 @@ public static partial class XkeWebHostApplication
             {
                 AuthException auth => auth.StatusCode,
                 ScheduleException schedule => schedule.StatusCode,
+                AcademicQueryException academic => academic.StatusCode,
                 NetworkException network => network.StatusCode,
                 BadHttpRequestException request => request.StatusCode,
                 _ => StatusCodes.Status500InternalServerError,
             };
-            var knownError = ex is AuthException or ScheduleException or NetworkException or BadHttpRequestException;
+            var knownError = ex is AuthException or ScheduleException or AcademicQueryException or NetworkException or BadHttpRequestException;
             if (!knownError)
             {
                 context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("Xke.WebHost.Api")

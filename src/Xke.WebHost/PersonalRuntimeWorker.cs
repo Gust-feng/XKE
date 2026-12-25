@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Xke.Core.Auth;
+using Xke.Contracts.Responses;
 using Xke.Core.Network;
 using Xke.Core.Schedule;
 using Xke.Storage;
@@ -30,7 +31,12 @@ internal sealed class PersonalRuntimeWorker : BackgroundService
     {
         await Task.Yield();
         // Restore local trust without starting a remote login or loading WebView.
-        try { _auth.DesktopBootstrap(); }
+        try
+        {
+            _auth.DesktopBootstrap();
+            var (_, student) = ActiveStudent();
+            if (student is not null) new XkeActivityLogStore(_data).TryRecord(student, ActivityKind.AppStarted, ActivityOrigin.Startup);
+        }
         catch (Exception ex)
         {
             _logger.LogInformation("本地工作区未恢复，后台任务等待登录：{Reason}", ex.Message);
@@ -53,7 +59,7 @@ internal sealed class PersonalRuntimeWorker : BackgroundService
     private Task RunScheduleAsync(CancellationToken token)
     {
         var (sessionId, student) = ActiveStudent();
-        return _schedule.RunDueAsync(sessionId, student?.LoadPreferences()?.Schedule, token);
+        return _schedule.RunDueAsync(sessionId, student?.LoadPreferences()?.Schedule, token, student);
     }
 
     private Task RunRemindersAsync(CancellationToken token)

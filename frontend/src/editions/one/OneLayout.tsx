@@ -6,6 +6,8 @@ import { MONTH_CN, WEEKDAY_CN, pad, relativeDay, useNow } from '../../lib/time'
 import { SwissNet } from './SwissNet'
 import { SwissSettings } from './SwissSettings'
 import { SwissWeek } from './SwissWeek'
+import { SwissAcademics } from './SwissAcademics'
+import { initialAcademicNavigation, type AcademicNavigation } from '../../lib/academic-navigation'
 import { Ticker } from './parts'
 import { DETENT, countdown } from './presentation'
 import './one.css'
@@ -23,13 +25,20 @@ const NAV: { v: View; label: string }[] = [
   { v: 'week', label: '课表' },
   { v: 'net', label: '校园网' },
   { v: 'settings', label: '设置' },
+  { v: 'academics', label: '其他' },
 ]
 
 export function OneLayout({ desktop = false }: { desktop?: boolean }) {
+  const { user } = useStore()
+  return <OneLayoutBody key={user?.student.student_id || ''} desktop={desktop} />
+}
+
+function OneLayoutBody({ desktop }: { desktop: boolean }) {
   const { view, setView, sheet, captcha, authOpen, phase } = useStore()
   const t = useNow(60_000)
   const reduce = useReducedMotion()
   const [weekSlot, setWeekSlot] = useState<HTMLDivElement | null>(null)
+  const [academicNavigation, setAcademicNavigation] = useState<AcademicNavigation>(initialAcademicNavigation)
 
   // 不再有「今天」页：今天的信息全部由左栏小卡承担
   useEffect(() => {
@@ -61,7 +70,7 @@ export function OneLayout({ desktop = false }: { desktop?: boolean }) {
           <b className="sw-giant num">{pad(d.getDate())}</b>
         </div>
         {v === 'net' ? <NetworkRail /> : v === 'settings' ? <IdCard /> : <>
-          <NextCard />
+          {v === 'week' && <NextCard />}
           <div className="one-slot" id="one-slot" ref={setWeekSlot} />
         </>}
       </aside>
@@ -81,6 +90,7 @@ export function OneLayout({ desktop = false }: { desktop?: boolean }) {
           {v === 'week' && <SwissWeek toolbarSlot={weekSlot} />}
           {v === 'net' && <SwissNet />}
           {v === 'settings' && <SwissSettings />}
+          {v === 'academics' && <SwissAcademics toolbarSlot={weekSlot} navigation={academicNavigation} onNavigationChange={setAcademicNavigation} />}
         </main>
       </div>
 
@@ -99,7 +109,8 @@ function NextCard() {
     return (
       <div className="one-card is-idle">
         <span className="one-card-k t5">接下来</span>
-        <b className="one-card-name">没有课了</b>
+        <b className="one-card-name">{schedule.courses.some((course) => course.timed === false || !course.weeks.length)
+          ? '部分课程时间待确认' : schedule.semesterLoaded || schedule.scope === 'semester' ? '没有课了' : '已存课表暂无后续课程'}</b>
       </div>
     )
   }

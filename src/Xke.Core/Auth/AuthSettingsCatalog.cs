@@ -262,6 +262,18 @@ public static class AuthSettingsCatalog
 
 
 
+    public static void ValidateNetworkPatch(NetworkSettingsRequest? patch)
+    {
+        if (patch is null) return;
+        if (patch.HeartbeatIntervalMinutes is < 1 or > 1440)
+            throw new AuthException(400, "心跳间隔须为1到1440分钟");
+        if (patch.PortalUrl is not null && NormalizeHttpUrl(patch.PortalUrl, "").Length == 0)
+            throw new AuthException(400, "认证门户须为有效的 HTTP 或 HTTPS 地址");
+        if (patch.ConnectivityCheckUrls is { } urls &&
+            (urls.Count == 0 || urls.Any(url => NormalizeHttpUrl(url, "").Length == 0)))
+            throw new AuthException(400, "请至少保留一个联网检测地址，并确保每个地址都是有效的 HTTP 或 HTTPS 地址");
+    }
+
     private static string NormalizeHttpUrl(string? value, string fallback)
     {
         return Uri.TryCreate(value?.Trim(), UriKind.Absolute, out var uri)

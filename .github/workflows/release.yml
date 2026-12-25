@@ -34,8 +34,7 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
         with:
-          global-json-file: global.json
-          dotnet-version: '8.0.x'
+          dotnet-version: '10.0.405'
       - name: Install locked frontend dependencies
         run: npm --prefix frontend ci
       - name: Audit frontend dependencies
@@ -45,7 +44,12 @@ jobs:
         run: ./tools/frontend-smoke.ps1 -SkipInstall
       - name: Type-check frontend tests
         run: npx --prefix frontend tsc -p frontend/tsconfig.tests.json --noEmit
+      - name: Prepare verified bundled OCR runtime
+        shell: pwsh
+        run: dotnet msbuild src/Xke.DesktopHost/Xke.DesktopHost.csproj -t:PrepareCaptchaAssets -nologo
       - name: Test the complete .NET solution
+        env:
+          XKE_TEST_NATIVE_OCR: '1'
         run: dotnet test XKE.DotNet8.sln --configuration Release --logger trx --results-directory "${{ runner.temp }}/test-results"
       - name: Test isolated frontend and API integration
         shell: pwsh
@@ -101,8 +105,7 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
         with:
-          global-json-file: global.json
-          dotnet-version: '8.0.x'
+          dotnet-version: '10.0.405'
       - run: npm --prefix frontend ci
       - run: npm --prefix frontend run build
       - name: Package the verified runtime without personal data
@@ -127,7 +130,7 @@ jobs:
           $changes
 
           **下载**：首次安装使用 XKE-win-Setup.exe；免安装使用 XKE-win-Portable.zip，完整解压后运行根目录 XKE.exe。
-          **环境**：内置 .NET 8 运行时，界面依赖 WebView2；安装程序可检查/安装 WebView2，便携版需自行具备该运行时。
+          **环境**：内置 .NET 10 LTS 运行时，界面依赖 WebView2；安装程序可检查/安装 WebView2，便携版需自行具备该运行时。
           **校验**：SHA256SUMS.txt 提供全部六个发布资产的校验值。当前未配置 Authenticode 签名，不能视为已签名安装包。
 
           Source commit: $env:GITHUB_SHA

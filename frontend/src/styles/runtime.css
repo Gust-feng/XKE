@@ -51,3 +51,7 @@ html[data-edition='one'] .one-net-config { grid-column: span 2; justify-self: en
 .course-segment { display: flex; flex-wrap: wrap; gap: 8px 16px; padding: 12px 0; border-bottom: 1px solid var(--rule); font-size: 12px; line-height: 1.6; }
 .course-segment b { font-weight: 600; }
 .course-segment span { color: var(--fg-2); }
+
+.runtime-schedule-details { color: var(--mute); font-size: 12px; padding: 6px 0; }
+.runtime-schedule-details summary { cursor: pointer; width: fit-content; }
+.runtime-schedule-details .runtime-note { margin: 8px 0; padding-left: 18px; }

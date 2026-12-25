@@ -25,7 +25,7 @@ public sealed class XkeJwSessionStore
             return;
         }
 
-        _protectedJson.Write(GetPath(document.User), document);
+        AtomicFile.Write(GetPath(document.User), temp => _protectedJson.Write(temp, document));
     }
 
     public void Remove(string user)
@@ -37,7 +37,7 @@ public sealed class XkeJwSessionStore
         }
     }
 
-    private string GetPath(string user)
+    internal string GetPath(string user)
     {
         return Path.Combine(_root.JwSessionsDirectory, $"{XkeDataRoot.SanitizePathSegment(user)}.json.dpapi");
     }

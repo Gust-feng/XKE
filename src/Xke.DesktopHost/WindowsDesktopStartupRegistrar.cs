@@ -9,24 +9,48 @@ internal sealed class WindowsDesktopStartupRegistrar : IDesktopStartupRegistrar
 {
     public const string StartupArgument = "--xke-startup";
     private const string RunSubKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    private const string ApprovalSubKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
     private const string ValueName = "XKE.DotNet8.DesktopHost";
 
     private readonly string _executablePath;
+    private readonly bool _development;
 
-    public WindowsDesktopStartupRegistrar(string? executablePath = null)
+    public WindowsDesktopStartupRegistrar(string? executablePath = null, bool development = false)
     {
         _executablePath = ResolveExecutablePath(executablePath);
+        _development = development;
     }
 
-    public bool? GetRegistrationState()
+    public StartupRegistration GetRegistrationState()
     {
         using var key = Registry.CurrentUser.OpenSubKey(RunSubKey, writable: false);
-        var value = key?.GetValue(ValueName)?.ToString() ?? string.Empty;
-        return string.Equals(NormalizeCommand(value), NormalizeCommand(BuildCommand()), StringComparison.OrdinalIgnoreCase);
+        using var approval = Registry.CurrentUser.OpenSubKey(ApprovalSubKey, writable: false);
+        return Inspect(key?.GetValue(ValueName) as string, approval?.GetValue(ValueName));
+    }
+
+    internal StartupRegistration Inspect(string? command, object? approval)
+    {
+        var registered = string.Equals(command?.Trim(), BuildCommand(), StringComparison.OrdinalIgnoreCase);
+        var other = _development && !registered && !string.IsNullOrWhiteSpace(command);
+        // Explorer owns this format. Never write the approval record or assume an unfamiliar value is enabled.
+        bool? allowed = approval switch
+        {
+            null => true,
+            byte[] { Length: >= 4 } bytes => BitConverter.ToUInt32(bytes) switch
+            {
+                2 or 6 => true,
+                3 or 7 => false,
+                _ => null,
+            },
+            _ => null,
+        };
+        return new(registered, allowed, other);
     }
 
     public void SetRegistrationState(bool enabled)
     {
+        if (GetRegistrationState().ManagedElsewhere)
+            throw new InvalidOperationException("请在已注册的 XKE 版本中修改开机启动。");
         using var key = Registry.CurrentUser.CreateSubKey(RunSubKey, writable: true)
             ?? throw new InvalidOperationException("无法打开当前用户开机启动注册表项。");
 
@@ -65,8 +89,4 @@ internal sealed class WindowsDesktopStartupRegistrar : IDesktopStartupRegistrar
         return string.IsNullOrWhiteSpace(processPath) ? string.Empty : Path.GetFullPath(processPath);
     }
 
-    private static string NormalizeCommand(string value)
-    {
-        return (value ?? string.Empty).Trim().TrimEnd();
-    }
 }

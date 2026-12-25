@@ -1,6 +1,7 @@
 using System.Globalization;
 using Xke.Contracts.Models;
 using Xke.Contracts.Responses;
+using Xke.Storage;
 
 namespace Xke.Core.Schedule;
 
@@ -31,10 +32,12 @@ public sealed class ScheduleRefreshScheduler
         }
     }
 
-    public async Task RunDueAsync(string? sessionId, ScheduleSettingsDocument? settings, CancellationToken cancellationToken)
+    public async Task RunDueAsync(string? sessionId, ScheduleSettingsDocument? settings, CancellationToken cancellationToken,
+        XkeStudentStore? student = null)
     {
         if (string.IsNullOrWhiteSpace(sessionId) || settings?.AutoRefreshEnabled != true)
         {
+            if (settings?.AutoRefreshEnabled == false && _configuration is not null) student?.SaveRefreshCheckpoint(null);
             _configuration = null;
             Publish(sessionId, new(false, null, null, false, string.Empty));
             return;
@@ -43,8 +46,15 @@ public sealed class ScheduleRefreshScheduler
         var now = _clock.GetUtcNow();
         if (_configuration != key)
         {
+            var saved = student?.LoadRefreshCheckpoint();
+            var interval = settings.AutoRefreshMode == "interval";
+            var matches = saved is not null && saved.Mode == settings.AutoRefreshMode &&
+                (interval ? saved.IntervalHours == settings.AutoRefreshIntervalHours : saved.DailyTime == settings.AutoRefreshDailyTime);
+            var due = matches ? saved!.NextRunAt : NextRun(settings, includeToday: true);
+            // A restart can miss many intervals. Run at most once, never replay a backlog.
+            if (!matches && due > now) SaveNext(student, settings, due);
             _configuration = key;
-            Publish(sessionId, new(true, NextRun(settings), null, false, string.Empty));
+            Publish(sessionId, new(true, due, null, false, string.Empty));
         }
         // A successful manual challenge has already refreshed the timetable.
         // Clear stale login-required feedback without duplicating that school GET.
@@ -70,9 +80,15 @@ public sealed class ScheduleRefreshScheduler
         }
         catch (Exception ex) { error = ex.Message; }
         var failure = _feedback?.Revision ?? 0;
-        Publish(sessionId, new(true, NextRun(settings), _clock.GetUtcNow(), requiresLogin, error),
+        var next = NextRun(settings);
+        Publish(sessionId, new(true, next, _clock.GetUtcNow(), requiresLogin, error),
             error.Length > 0 && failure > previousFailure ? failure : 0);
+        SaveNext(student, settings, next);
     }
+
+    private static void SaveNext(XkeStudentStore? student, ScheduleSettingsDocument settings, DateTimeOffset due)
+        => student?.SaveRefreshCheckpoint(new(settings.AutoRefreshMode, settings.AutoRefreshDailyTime,
+            settings.AutoRefreshIntervalHours, due));
 
     private void Publish(string? sessionId, ScheduleRefreshState state, long failureRevision = 0)
         => Volatile.Write(ref _state, new(sessionId, failureRevision, state));
@@ -83,7 +99,7 @@ public sealed class ScheduleRefreshScheduler
         => System.Text.Json.JsonSerializer.Serialize(new { sessionId, settings.AutoRefreshEnabled, settings.Source,
             settings.AcademicTerm, settings.AutoRefreshMode, settings.AutoRefreshDailyTime, settings.AutoRefreshIntervalHours });
 
-    private DateTimeOffset NextRun(ScheduleSettingsDocument settings)
+    private DateTimeOffset NextRun(ScheduleSettingsDocument settings, bool includeToday = false)
     {
         if (settings.AutoRefreshMode == "interval")
         {
@@ -92,7 +108,7 @@ public sealed class ScheduleRefreshScheduler
         var localNow = _clock.GetLocalNow();
         var time = TimeOnly.ParseExact(settings.AutoRefreshDailyTime, "HH:mm", CultureInfo.InvariantCulture);
         var target = localNow.Date.Add(time.ToTimeSpan());
-        if (target <= localNow.DateTime) target = target.AddDays(1);
+        if (!includeToday && target <= localNow.DateTime) target = target.AddDays(1);
         return new DateTimeOffset(target, _clock.LocalTimeZone.GetUtcOffset(target));
     }
 }

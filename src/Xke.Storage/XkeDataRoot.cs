@@ -11,6 +11,12 @@ public sealed class XkeDataRoot
         WorkspaceRoot = string.IsNullOrWhiteSpace(workspaceRoot) ? null : Path.GetFullPath(workspaceRoot);
     }
 
+    internal object PreferencesGate { get; } = new();
+    internal object ActivityLogGate { get; } = new();
+    private long _scheduleRevision;
+    public long ScheduleRevision => Interlocked.Read(ref _scheduleRevision);
+    internal void MarkScheduleChanged() => Interlocked.Increment(ref _scheduleRevision);
+
     public string RootPath { get; }
     public string? WorkspaceRoot { get; }
     public string StudentsDirectory => Path.Combine(RootPath, "students");

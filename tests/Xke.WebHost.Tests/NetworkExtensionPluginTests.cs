@@ -66,6 +66,22 @@ public sealed class NetworkExtensionPluginTests
         Assert.False(initialConfig.GetProperty("extension_enabled").GetBoolean());
         Assert.Equal(string.Empty, initialConfig.GetProperty("extension_profiles").GetString());
 
+        foreach (var invalid in new NetworkConfigRequest[]
+        {
+            new() { Gateway = "http://bad gateway/", HeartbeatIntervalMinutes = 13, CampusAccount = "synthetic", CampusPassword = "test" },
+            new() { MacOverride = "bad", HeartbeatIntervalMinutes = 13, CampusAccount = "synthetic", CampusPassword = "test" },
+            new() { PortalUrl = "", HeartbeatIntervalMinutes = 13, CampusAccount = "synthetic", CampusPassword = "test" },
+            new() { ConnectivityCheckUrls = [], HeartbeatIntervalMinutes = 13 },
+            new() { ConnectivityCheckUrls = ["https://example.test", "file:///invalid"], HeartbeatIntervalMinutes = 13 },
+        })
+        {
+            using var rejected = await host.Client.PostAsJsonAsync($"/api/network/config?session_id={sid}", invalid);
+            Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+            var student = new Xke.Storage.XkeDataRoot(dataRoot.RootPath).ForStudent("20260001");
+            Assert.Equal(5, student.LoadPreferences()!.Network.HeartbeatIntervalMinutes);
+            Assert.Null(student.NetworkCredentials().Load("campus"));
+        }
+
         // Enable extension and configure gateway; accounts come from the built-in pool (no manual entry).
         using var saveResp = await host.Client.PostAsJsonAsync(
             $"/api/network/config?session_id={sid}",

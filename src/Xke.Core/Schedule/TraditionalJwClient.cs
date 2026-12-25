@@ -7,6 +7,7 @@ using Xke.Contracts.Requests;
 using Xke.Contracts.Responses;
 using Xke.Contracts.Models;
 using Xke.Core.Auth.Jw;
+using Xke.Core.Academics;
 using Xke.Storage;
 
 namespace Xke.Core.Schedule;
@@ -202,6 +203,41 @@ public sealed class TraditionalJwClient : IDisposable
         if (week.Length > 0 && JwScheduleContextParser.Options(returned.QuerySelector("#zc")).FirstOrDefault(w => w["selected"] is true)?.GetValueOrDefault("value")?.ToString() != week)
             throw new JwScheduleException("教务返回的周次与请求不一致");
         return (html, term, JwScheduleContextParser.Options(returned.QuerySelector("#xnxq01id")), mode);
+    }
+
+    internal async Task<string> FetchAcademicPageAsync(AcademicReport report, string term, CancellationToken token)
+    {
+        var endpoint = report switch
+        {
+            AcademicReport.Exams => "/jsxsd/xsks/xsksap_list",
+            AcademicReport.ClassroomExams => "/jsxsd/xsks/xsstk_list",
+            AcademicReport.Adjustments => "/jsxsd/xskb/loadTtkMxList",
+            AcademicReport.Grades => "/jsxsd/kscj/cjcx_list",
+            AcademicReport.Credits => "/jsxsd/pyfa/topyfamx",
+            _ => throw new ArgumentOutOfRangeException(nameof(report)),
+        };
+        var uri = new Uri(JwMainPageUri, endpoint);
+        if (!HasCookie(uri, "JSESSIONID")) throw new TraditionalJwSessionExpiredException("请先连接教务");
+        var query = new Dictionary<string, string>();
+        if (report is AcademicReport.Exams or AcademicReport.ClassroomExams)
+        {
+            query["xnxqid"] = term;
+            query["xqlb"] = query["xqlbmc"] = "";
+        }
+        else if (report == AcademicReport.Adjustments) query["xnxqid"] = term;
+        else if (report == AcademicReport.Grades)
+        {
+            query["kksj"] = term;
+            query["kcxz"] = query["kcmc"] = "";
+            query["xsfs"] = "all";
+        }
+        using var response = await SendAsync(HttpMethod.Get, query.Count == 0 ? uri : AddQuery(uri, query),
+            new Dictionary<string, string> { ["Referer"] = JwMainPageUri.ToString() }, null, token,
+            stage: "jw_academic_query").ConfigureAwait(false);
+        if ((int)response.StatusCode is >= 300 and < 400)
+            throw new TraditionalJwSessionExpiredException("请先连接教务");
+        if (!response.IsSuccessStatusCode) throw new JwScheduleException("学校暂未返回查询结果", 502);
+        return await response.Content.ReadAsStringAsync(token).ConfigureAwait(false);
     }
 
     public async Task<StudentProfileDocument> FetchStudentProfileAsync(CancellationToken cancellationToken = default)

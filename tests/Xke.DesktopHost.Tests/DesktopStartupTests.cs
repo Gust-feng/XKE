@@ -11,6 +11,23 @@ namespace Xke.DesktopHost.Tests;
 public sealed class DesktopStartupTests
 {
     [Fact]
+    public void RegistrationAndWindowsApprovalAreIndependent()
+    {
+        const string command = "\"C:\\App Directory\\Xke.DesktopHost.exe\" --xke-startup";
+        var registrar = new WindowsDesktopStartupRegistrar(@"C:\App Directory\Xke.DesktopHost.exe");
+        Assert.True(registrar.Inspect(command, null).Registered);
+        Assert.True(registrar.Inspect(command, null).Allowed);
+        Assert.False(registrar.Inspect(command, BitConverter.GetBytes(3)).Allowed);
+        Assert.True(registrar.Inspect(command, BitConverter.GetBytes(2)).Allowed);
+        Assert.Null(registrar.Inspect(command, new byte[] { 3 }).Allowed);
+        Assert.Null(registrar.Inspect(command, BitConverter.GetBytes(42)).Allowed);
+        Assert.False(registrar.Inspect(null, null).Registered);
+        var development = new WindowsDesktopStartupRegistrar(@"C:\repo\bin\Xke.DesktopHost.exe", development: true);
+        Assert.True(development.Inspect(command, null).ManagedElsewhere);
+        Assert.False(development.Inspect(null, null).ManagedElsewhere);
+    }
+
+    [Fact]
     public void NormalInitializationDoesNotExposeTheErrorExitAction() => WithWindow(window =>
     {
         var exit = (Button)window.FindName("FallbackExitButton");

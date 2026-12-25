@@ -226,6 +226,19 @@ public sealed class LocalApiAccessPolicyTests
         AssertForbidden(context, configuredToken: Token);
     }
 
+    [Theory]
+    [InlineData("/api/academics/exams")]
+    [InlineData("/api/activity-log")]
+    [InlineData("/API/Academics/Grades/")]
+    public void ValidateRequest_AcademicsRequiresDesktopProof(string path)
+    {
+        var missing = Request(path, HttpMethods.Get);
+        AssertForbidden(missing, configuredToken: Token);
+        var valid = Request(path, HttpMethods.Get);
+        valid.Request.Headers[LocalApiAccessPolicy.DesktopTokenHeaderName] = Token;
+        AssertAllowed(valid, configuredToken: Token);
+    }
+
     [Fact]
     public void ValidateRequest_RejectsMultipleDesktopTokens()
     {

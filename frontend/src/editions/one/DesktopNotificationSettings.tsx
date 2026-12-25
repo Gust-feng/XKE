@@ -3,10 +3,6 @@ import { useDesktopBridge } from '../../lib/desktop'
 import { Modal } from '../../components/Modal'
 import { Row, SwToggle } from './SwissSettings'
 
-/**
- * 开发者预览：桌面课前提醒卡的免打扰开关与外观预览。
- * 不直接出现在设置列表；连续点击系统分组版本号七次后解锁显示。
- */
 export function DesktopNotificationSettings() {
   const { bridge } = useDesktopBridge()
   const [dnd, setDnd] = useState(false)
@@ -37,7 +33,7 @@ export function DesktopNotificationSettings() {
     finally { setBusy(false) }
   }
   return <>
-    <Row i={9.6} label="桌面提醒" onClick={() => { setOpen(true); setFeedback('') }}>
+    <Row i={4.8} label="桌面提醒" onClick={() => { setOpen(true); setFeedback('') }}>
       {dnd ? <span>免打扰</span> : <span aria-hidden="true">↗</span>}
     </Row>
     {open && <Modal label="桌面提醒" onClose={() => setOpen(false)} className="notification-modal">

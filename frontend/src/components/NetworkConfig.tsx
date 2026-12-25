@@ -149,6 +149,7 @@ function NetworkConfigEditor({ config }: { config: NetworkConfigDto }) {
         </div>
       )}
       {!hasExtension && extNotice && <p className="nc-note" role="status">{extNotice}</p>}
+      {!useExtension && <>
       <div className="nc-sec nc-keep"><span>自动保持连接</span><SwToggle label="自动保持连接" on={current.heartbeat_enabled} onChange={(value) => set('heartbeat_enabled', value)} disabled={busy} /></div>
       <div className="nc-sec nc-interval">
         <label htmlFor={intervalId}>心跳间隔<span className="sr-only">（分钟）</span></label>
@@ -159,6 +160,7 @@ function NetworkConfigEditor({ config }: { config: NetworkConfigDto }) {
           <button type="button" aria-label="增加心跳间隔" disabled={current.heartbeat_interval_minutes >= 1440} onClick={() => changeInterval(1)}>+</button>
         </div>
       </div>
+      </>}
       <details className="nc-advanced">
         <summary>高级设置<span aria-hidden="true" /></summary>
         <div className="nc-advanced-body">
@@ -174,7 +176,7 @@ function NetworkConfigEditor({ config }: { config: NetworkConfigDto }) {
             <span className="nc-label">联网检测地址</span>
             <ul className="nc-list">{current.connectivity_check_urls.map((url) => <li key={url}>
               <span className="lat">{url.replace(/^https?:\/\//, '').replace(/\/$/, '')}</span>
-              <button type="button" aria-label={`移除 ${url}`} onClick={() => set('connectivity_check_urls', current.connectivity_check_urls.filter((item) => item !== url))}>×</button>
+              <button type="button" aria-label={`移除 ${url}`} disabled={current.connectivity_check_urls.length === 1} onClick={() => set('connectivity_check_urls', current.connectivity_check_urls.filter((item) => item !== url))}>×</button>
             </li>)}</ul>
             <div className="nc-add"><input aria-label="新增检测地址" className="nc-in lat" placeholder="https://…" value={probe} onChange={(event) => setProbe(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); addProbe() } }} /><button type="button" onClick={addProbe} disabled={!probe.trim()} aria-label="添加检测地址">+</button></div>
           </div>

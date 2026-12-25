@@ -33,6 +33,7 @@ public partial class MainWindow : Window, IDesktopWindowController
     private bool _requestBoundaryInstalled;
     private bool _presentWhenReady;
     private bool _webViewReady;
+    private DateOnly? _pendingLessonDate;
     private TaskCompletionSource? _frontendReady;
     private readonly System.Windows.Threading.DispatcherTimer _startupWatchdog;
 
@@ -40,7 +41,12 @@ public partial class MainWindow : Window, IDesktopWindowController
     {
         _webHostService = webHostService;
         _dataRoot = dataRoot;
-        _notifications = new DesktopNotificationPresenter(dataRoot, () => ActivateDesktopWindow());
+        _notifications = new DesktopNotificationPresenter(dataRoot, () => ActivateDesktopWindow(), reminder =>
+        {
+            _pendingLessonDate = reminder.Date;
+            ActivateDesktopWindow();
+            PublishLessonDate();
+        });
         InitializeComponent();
         // Match the product canvas while WebView2 creates its first document.
         Browser.DefaultBackgroundColor = Drawing.Color.FromArgb(0xF2, 0xF1, 0xEC);
@@ -125,6 +131,7 @@ public partial class MainWindow : Window, IDesktopWindowController
             }
 
             _launchResult = await _webHostService.StartAsync().ConfigureAwait(true);
+            _dataRoot.DesktopRuntime().Save(new Uri(_launchResult.BaseUrl).Port, Environment.ProcessId);
             if (!_launchResult.WebRootFound)
             {
                 ShowErrorState(
@@ -207,6 +214,7 @@ public partial class MainWindow : Window, IDesktopWindowController
             await ready.Task.WaitAsync(TimeSpan.FromSeconds(15)).ConfigureAwait(true);
             _webViewReady = true;
             ShowWebViewState();
+            PublishLessonDate();
             if (_presentWhenReady)
             {
                 _presentWhenReady = false;
@@ -356,6 +364,9 @@ public partial class MainWindow : Window, IDesktopWindowController
                 if (message.kind === 'xke-window-state') {
                   window.dispatchEvent(new CustomEvent('xke-window-state', { detail: message.state || {} }));
                 }
+                if (message.kind === 'xke-open-lesson') {
+                  window.dispatchEvent(new CustomEvent('xke-open-lesson', { detail: message.date }));
+                }
               });
               window.pywebview = window.pywebview || {};
               window.pywebview.platform = 'edgechromium';
@@ -364,6 +375,7 @@ public partial class MainWindow : Window, IDesktopWindowController
                 get_notification_settings: () => invoke('get_notification_settings', []),
                 set_notification_settings: (dnd) => invoke('set_notification_settings', [String(dnd)]),
                 preview_notification: () => invoke('preview_notification', []),
+                open_startup_settings: () => invoke('open_startup_settings', []),
                 show_window: () => invoke('show_window', []),
                 minimize_window: () => invoke('minimize_window', []),
                 toggle_maximize_window: () => invoke('toggle_maximize_window', []),
@@ -430,6 +442,7 @@ public partial class MainWindow : Window, IDesktopWindowController
             "set_notification_settings" => SetNotificationSettings(args.ElementAtOrDefault(0)),
             "preview_notification" => PreviewReminder(),
             "show_window" => ActivateDesktopWindow(),
+            "open_startup_settings" => OpenStartupSettings(),
             "minimize_window" => MinimizeWindow(),
             "toggle_maximize_window" => ToggleMaximizeWindow(),
             "close_window" => CloseFromBridge(),
@@ -528,6 +541,19 @@ public partial class MainWindow : Window, IDesktopWindowController
             ["minimized"] = WindowState == WindowState.Minimized,
             ["title"] = AppDisplayName,
         };
+    }
+
+    private static bool OpenStartupSettings()
+    {
+        Process.Start(new ProcessStartInfo("ms-settings:startupapps") { UseShellExecute = true });
+        return true;
+    }
+
+    private void PublishLessonDate()
+    {
+        if (!_webViewReady || _pendingLessonDate is not { } date || Browser.CoreWebView2 is null) return;
+        Browser.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(new { kind = "xke-open-lesson", date }));
+        _pendingLessonDate = null;
     }
 
     private void PublishWindowState()
@@ -653,7 +679,6 @@ public partial class MainWindow : Window, IDesktopWindowController
         {
             _stopping = true;
             _allowClose = true;
-            DisposeTrayIcon();
             try
             {
                 // Keep the dispatcher alive while cancellation drains background work.
@@ -663,10 +688,12 @@ public partial class MainWindow : Window, IDesktopWindowController
             catch (Exception ex)
             {
                 _stopping = false;
+                _allowClose = false;
+                _presentWhenReady = true;
                 ShowErrorState("退出失败", ex.Message, allowBrowserActions: false);
                 return;
             }
-            // 停止成功才释放提醒 presenter；失败时应用继续运行，提醒必须仍然可用。
+            DisposeTrayIcon();
             _notifications.Dispose();
             _hostStopped = true;
             _dataRoot.DesktopRuntime().Clear(Environment.ProcessId);

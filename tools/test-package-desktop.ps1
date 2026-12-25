@@ -38,10 +38,10 @@ function New-PublishFixture {
     'synthetic' | Set-Content (Join-Path $path 'Velopack.dll')
     'synthetic public notices' | Set-Content (Join-Path $path 'THIRD-PARTY-NOTICES.txt')
     $libraries = [ordered]@{ 'Velopack/1.2.161' = @{} }
-    foreach ($package in Get-RequiredRuntimePacks win-x64) { $libraries["runtimepack.$package/8.0.32"] = @{} }
+    foreach ($package in Get-RequiredRuntimePacks win-x64) { $libraries["runtimepack.$package/10.0.16"] = @{} }
     @{ libraries = $libraries } | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $path 'Xke.DesktopHost.deps.json')
     $frameworks = @('Microsoft.NETCore.App', 'Microsoft.WindowsDesktop.App', 'Microsoft.AspNetCore.App') |
-        ForEach-Object { @{ name = $_; version = '8.0.32' } }
+        ForEach-Object { @{ name = $_; version = '10.0.16' } }
     @{ runtimeOptions = @{ includedFrameworks = @($frameworks) } } | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $path 'Xke.DesktopHost.runtimeconfig.json')
     $web = New-FrontendFixture
     Copy-Item -LiteralPath $web -Destination (Join-Path $path 'web') -Recurse
@@ -163,39 +163,39 @@ try {
     }
     Test-Case 'no legacy root launcher' { Assert-Rejected { & (Join-Path $PSScriptRoot 'package-desktop.ps1') -CreateRootLauncher } 'retired' }
     Test-Case 'self-contained cannot be disabled for formal package' { Assert-Rejected { & (Join-Path $PSScriptRoot 'package-desktop.ps1') -SelfContained:$false } 'self-contained' }
-    Test-Case 'valid desktop payload and exact runtime packs' { Assert-DesktopPublish (New-PublishFixture) win-x64 8.0.32 $false }
-    Test-Case 'require third-party notices in published payload' { $f = New-PublishFixture; Remove-Item -LiteralPath (Join-Path $f 'THIRD-PARTY-NOTICES.txt'); Assert-Rejected { Assert-DesktopPublish $f win-x64 8.0.32 $false } 'notices' }
+    Test-Case 'valid desktop payload and exact runtime packs' { Assert-DesktopPublish (New-PublishFixture) win-x64 10.0.16 $false }
+    Test-Case 'require third-party notices in published payload' { $f = New-PublishFixture; Remove-Item -LiteralPath (Join-Path $f 'THIRD-PARTY-NOTICES.txt'); Assert-Rejected { Assert-DesktopPublish $f win-x64 10.0.16 $false } 'notices' }
     Test-Case 'reject obsolete runtime manifest' {
         $p = New-PublishFixture; $file = Join-Path $p 'Xke.DesktopHost.deps.json'
-        (Get-Content $file -Raw).Replace('8.0.32', '8.0.26') | Set-Content $file
-        Assert-Rejected { Assert-DesktopPublish $p win-x64 8.0.32 $false } 'missing'
+        (Get-Content $file -Raw).Replace('10.0.16', '10.0.6') | Set-Content $file
+        Assert-Rejected { Assert-DesktopPublish $p win-x64 10.0.16 $false } 'missing'
     }
     Test-Case 'reject framework-dependent runtimeconfig' {
         $p = New-PublishFixture; '{"runtimeOptions":{"frameworks":[]}}' | Set-Content (Join-Path $p 'Xke.DesktopHost.runtimeconfig.json')
-        Assert-Rejected { Assert-DesktopPublish $p win-x64 8.0.32 $false } 'self-contained'
+        Assert-Rejected { Assert-DesktopPublish $p win-x64 10.0.16 $false } 'self-contained'
     }
     foreach ($bad in @('settings.json', 'xke.schedule-api.json', 'xke.schedule-api-token.json.dpapi', '.env', 'auth.log', 'Update.exe', 'Xke.Updater.dll')) {
         Test-Case "reject desktop extra $bad" {
             $p = New-PublishFixture; 'synthetic' | Set-Content (Join-Path $p $bad)
-            Assert-Rejected { Assert-DesktopPublish $p win-x64 8.0.32 $false } 'Unexpected desktop'
+            Assert-Rejected { Assert-DesktopPublish $p win-x64 10.0.16 $false } 'Unexpected desktop'
         }
     }
     Test-Case 'required runtime availability is checked for all three packages' {
         $requests = [Collections.Generic.List[string]]::new()
-        function Invoke-RestMethod { $requests.Add([string]$args[0]); return @{ versions = @('8.0.32') } }
+        function Invoke-RestMethod { $requests.Add([string]$args[0]); return @{ versions = @('10.0.16') } }
         try {
-            Assert-ReleaseRuntimeAvailable win-x64 8.0.32
+            Assert-ReleaseRuntimeAvailable win-x64 10.0.16
             if ($requests.Count -ne 3 -or @($requests | Select-Object -Unique).Count -ne 3) { throw 'Not all runtime packs were checked.' }
         } finally { Remove-Item Function:\Invoke-RestMethod }
     }
     Test-Case 'missing required runtime patch is a hard block, not a fallback' {
-        function Invoke-RestMethod { return @{ versions = @('8.0.26') } }
-        try { Assert-Rejected { Assert-ReleaseRuntimeAvailable win-x64 8.0.32 } 'No older patch' }
+        function Invoke-RestMethod { return @{ versions = @('10.0.6') } }
+        try { Assert-Rejected { Assert-ReleaseRuntimeAvailable win-x64 10.0.16 } 'No older patch' }
         finally { Remove-Item Function:\Invoke-RestMethod }
     }
     Test-Case 'unverifiable runtime availability also blocks publishing' {
         function Invoke-RestMethod { throw 'Synthetic offline state.' }
-        try { Assert-Rejected { Assert-ReleaseRuntimeAvailable win-x64 8.0.32 } 'no fallback' }
+        try { Assert-Rejected { Assert-ReleaseRuntimeAvailable win-x64 10.0.16 } 'no fallback' }
         finally { Remove-Item Function:\Invoke-RestMethod }
     }
     Test-Case 'pinned CLI output naming includes Windows suffix' {
@@ -228,7 +228,7 @@ try {
     Test-Case 'compiled OCR engine cannot ship without its verified assets' {
         $f = New-PublishFixture
         'synthetic' | Set-Content -LiteralPath (Join-Path $f 'Microsoft.ML.OnnxRuntime.dll')
-        Assert-Rejected { Assert-DesktopPublish $f win-x64 8.0.32 $false } 'OCR asset'
+        Assert-Rejected { Assert-DesktopPublish $f win-x64 10.0.16 $false } 'OCR asset'
     }
     foreach ($scenario in @('complete', 'complete-campus', 'private-publish-file', 'output-race')) {
         Test-Case "synthetic complete script flow: $scenario" {
@@ -238,7 +238,7 @@ try {
             New-Item -ItemType Directory -Path $mockParent | Out-Null
             $final = Join-Path $mockParent 'release'
             if ($scenario -eq 'complete') { New-Item -ItemType Directory -Path $final | Out-Null }
-            function Invoke-RestMethod { return @{ versions = @('8.0.32') } }
+            function Invoke-RestMethod { return @{ versions = @('10.0.16') } }
             function dotnet {
                 $arguments = @($args)
                 $global:LASTEXITCODE = 0

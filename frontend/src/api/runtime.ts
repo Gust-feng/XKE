@@ -1,11 +1,6 @@
 import { adaptNetwork, adaptSemester, adaptSettings, adaptWeek, settingsPatches } from './adapters'
 import type {
   AccountSettingsDto,
-  AggregationCheckResultDto,
-  AggregationConfigBundleDto,
-  AggregationConfigDto,
-  AggregationIpActionDto,
-  AggregationStateDto,
   AuthDto,
   CaptchaDto,
   ConfigDto,
@@ -17,8 +12,7 @@ import type {
   WeekDto,
 } from './dto'
 import { ApiError, HttpClient } from './http'
-import type { Api, AuthResult, Captcha, Schedule, Settings, Workspace } from './types'
-import { humanizeAggregationMessage, summarizeCheckMessage, unsupportedAggregationState } from '../lib/aggregation'
+import type { AcademicReport, AcademicReports, ActivityLogEntry, Api, AuthResult, Captcha, Schedule, Settings, Workspace } from './types'
 
 export function challenge(dto: CaptchaDto, purpose: Captcha['purpose']): Captcha {
   return { kind: 'captcha', purpose, id: dto.challenge_id, image: dto.captcha_image,
@@ -66,7 +60,8 @@ export class RuntimeApi implements Api {
     if (!this.auth) throw new ApiError(401, '请先登录')
     return {
       student: this.auth.student, connected: this.auth.connected,
-      settings: adaptSettings(this.auth.settings, this.auth.student.student_id, this.desktop),
+      settings: { ...adaptSettings(this.auth.settings, this.auth.student.student_id, this.desktop),
+        desktopUnavailable: this.desktopMode && !this.desktop },
       schedule: this.auth.cached_schedule ? adaptWeek(this.auth.cached_schedule) : null,
     }
   }
@@ -100,10 +95,10 @@ export class RuntimeApi implements Api {
     const dto = await this.school<AuthDto | CaptchaDto>(this.auth ? '/api/auth/reinitialize' : '/api/auth/login', { user, password }, true)
     return this.authenticate(dto, 'login', attempt)
   }
-  async connect() {
+  async connect(renew = false) {
     if (!this.auth) throw new ApiError(401, '请先设置教务账号')
     const attempt = ++this.authAttempt
-    const dto = await this.school<AuthDto | CaptchaDto>('/api/auth/connect', {})
+    const dto = await this.school<AuthDto | CaptchaDto>('/api/auth/connect', renew ? { renew: true } : {})
     return this.authenticate(dto, 'connect', attempt)
   }
   async session() {
@@ -113,14 +108,12 @@ export class RuntimeApi implements Api {
     return this.workspace()
   }
   async logout() {
+    if (!this.auth) { this.clearSession(); return }
     this.cancelAuth()
-    const result = this.auth ? this.http.request<void>('/api/auth/logout', {}) : null
-    this.auth = null
-    this.http.clearSession()
-    // The logout request's response belongs to the closed session; do not restore it.
-    try { await result } catch (error) {
-      if (!(error instanceof ApiError && error.status === 409)) throw error
-    }
+    const sessionId = this.auth.session_id
+    await this.http.request<void>('/api/auth/logout', {})
+    this.authForSession(sessionId)
+    this.clearSession()
   }
   async submitCaptcha(c: Captcha, code: string): Promise<AuthResult | Schedule> {
     const body = { challenge_id: c.id, captcha_code: code }
@@ -147,19 +140,26 @@ export class RuntimeApi implements Api {
     if (term && this.auth?.cached_schedule?.term.academic_term !== term) result.currentWeek = null
     return result
   }
-  async syncSchedule(week?: number, term?: string) {
+  async getLocalWeeks(term: string, signal?: AbortSignal) {
+    const rows = await this.read<WeekDto[]>(`/api/schedule/weeks/local?academic_term=${encodeURIComponent(term)}`, signal)
+    return rows.map(adaptWeek).filter((week) => week.term.id === term)
+  }
+  async syncSchedule(week?: number, term?: string, operationId?: string) {
     const historical = !!term && this.auth?.cached_schedule?.term.academic_term !== term
     const body = { mode: week === undefined ? 'current' : 'manual',
-      ...(week !== undefined ? { manual_week: String(week) } : {}), ...(term ? { academic_term: term } : {}) }
+      ...(week !== undefined ? { manual_week: String(week) } : {}), ...(term ? { academic_term: term } : {}), ...(operationId ? { operation_id: operationId } : {}) }
     const dto = await this.school<WeekDto | CaptchaDto>('/api/schedule/preferred', body)
     if (isCaptchaDto(dto)) return challenge(dto, 'schedule')
     const result = adaptWeek(dto)
     if (historical) result.currentWeek = null
     return result
   }
-  private async readSemester(path: string, term?: string, context?: Schedule | null, signal?: AbortSignal) {
+  private async readSemester(path: string, term?: string, context?: Schedule | null, signal?: AbortSignal, operationId?: string) {
     const requestedTerm = term || context?.term.id
-    const query = requestedTerm ? `?academic_term=${encodeURIComponent(requestedTerm)}` : ''
+    const params = new URLSearchParams()
+    if (requestedTerm) params.set('academic_term', requestedTerm)
+    if (operationId) params.set('operation_id', operationId)
+    const query = params.size ? '?' + params : ''
     const result = adaptSemester(await this.read<SemesterDto>(`${path}${query}`, signal), context)
     if (requestedTerm && result.term.id !== requestedTerm) throw new Error('返回课表与所选学期不一致')
     return result
@@ -167,11 +167,25 @@ export class RuntimeApi implements Api {
   getLocalSemester(term?: string, context?: Schedule | null, signal?: AbortSignal) {
     return this.readSemester('/api/schedule/semester/local', term, context, signal)
   }
-  async getSemester(term?: string, context?: Schedule | null) {
+  async getSemester(term?: string, context?: Schedule | null, operationId?: string) {
     const controller = new AbortController()
     this.schoolRequests.add(controller)
-    try { return await this.readSemester('/api/schedule/semester', term, context, controller.signal) }
+    try { return await this.readSemester('/api/schedule/semester', term, context, controller.signal, operationId) }
     finally { this.schoolRequests.delete(controller) }
+  }
+  async getActivityLog(signal?: AbortSignal): Promise<ActivityLogEntry[]> {
+    if (!this.auth) return Promise.reject(new ApiError(401, '请先登录'))
+    const entries = await this.read<ActivityLogEntry[]>('/api/activity-log', signal)
+    if (!Array.isArray(entries)) throw new ApiError(502, '活动记录响应异常')
+    return entries
+  }
+  async getAcademicReport<K extends AcademicReport>(report: K, term?: string, signal?: AbortSignal, refresh = false): Promise<AcademicReports[K]> {
+    if (!this.auth) throw new ApiError(401, '请先登录')
+    if (report !== 'credits' && !/^\d{4}-\d{4}-[12]$/.test(term || '')) throw new ApiError(400, '请选择有效的学期')
+    const suffix = report === 'credits' ? '' : '?' + new URLSearchParams({ academic_term: term!, ...(report === 'adjustments' && refresh ? { refresh: 'true' } : {}) })
+    const result = await this.read<AcademicReports[K]>('/api/academics/' + report + suffix, signal)
+    if (!Array.isArray(result)) throw new ApiError(502, '教务查询响应异常')
+    return result
   }
   getAppUpdate(signal?: AbortSignal) {
     return this.read<import('./dto').AppUpdateDto>('/api/app/updates', signal)
@@ -194,6 +208,11 @@ export class RuntimeApi implements Api {
     if (!this.auth) throw new ApiError(401, '请先登录')
     const sessionId = this.auth.session_id
     const dto = await this.http.request<{ settings: AccountSettingsDto }>('/api/auth/preferences')
+    if (this.desktopMode) {
+      const desktop = await this.http.request<DesktopPayloadDto>('/api/desktop/settings').catch(() => null)
+      this.authForSession(sessionId)
+      this.desktop = desktop
+    }
     this.auth = { ...this.authForSession(sessionId), settings: dto.settings }
     return this.workspace().settings
   }
@@ -247,73 +266,11 @@ export class RuntimeApi implements Api {
     const [network, schedule] = await Promise.allSettled([
       this.read<JobStateDto>('/api/network/maintenance', signal), this.read<JobStateDto>('/api/schedule/refresh-status', signal),
     ])
-    if (network.status === 'rejected') throw network.reason
-    if (schedule.status === 'rejected') throw schedule.reason
-    return { network: network.value, schedule: schedule.value }
-  }
-
-  private async callAggregation<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
-    try {
-      return body === undefined
-        ? await this.read<T>(path, signal)
-        : await this.http.request<T>(path, body, false, false, signal)
-    } catch (error) {
-      if (error instanceof ApiError && (error.status === 403 || error.status === 404 || error.status === 501)) {
-        throw new ApiError(error.status, '未启用带宽聚合组件', error.authenticated)
-      }
-      if (error instanceof ApiError) {
-        throw new ApiError(error.status, humanizeAggregationMessage(error.message, error.message), error.authenticated)
-      }
-      throw error
-    }
-  }
-  async getAggregationState(signal?: AbortSignal): Promise<AggregationStateDto> {
-    try {
-      const state = await this.read<AggregationStateDto>('/api/network/aggregation', signal)
-      return state.message ? { ...state, message: humanizeAggregationMessage(state.message, state.message) } : state
-    } catch (error) {
-      if (error instanceof ApiError && (error.status === 403 || error.status === 404 || error.status === 501)) {
-        return unsupportedAggregationState()
-      }
-      if (error instanceof ApiError) {
-        throw new ApiError(error.status, humanizeAggregationMessage(error.message, error.message), error.authenticated)
-      }
-      throw error
-    }
-  }
-  getAggregationConfig(signal?: AbortSignal) {
-    return this.callAggregation<AggregationConfigBundleDto>('/api/network/aggregation/config', undefined, signal)
-  }
-  saveAggregationConfig(config: AggregationConfigDto) {
-    return this.callAggregation<AggregationConfigBundleDto>('/api/network/aggregation/config', config)
-  }
-  startAggregation() {
-    return this.callAggregation<AggregationStateDto>('/api/network/aggregation/start', {})
-  }
-  stopAggregation() {
-    return this.callAggregation<AggregationStateDto>('/api/network/aggregation/stop', {})
-  }
-  applyAggregationIps(interfaceName: string, ips: string[]) {
-    return this.callAggregation<AggregationIpActionDto>('/api/network/aggregation/ips/apply', { interface_name: interfaceName, ips })
-  }
-  cleanAggregationIps(interfaceName: string) {
-    return this.callAggregation<AggregationIpActionDto>('/api/network/aggregation/ips/clean', { interface_name: interfaceName })
-  }
-  async checkAggregation(interfaceName?: string, ips?: string[]) {
-    const result = await this.callAggregation<AggregationCheckResultDto>('/api/network/aggregation/check', {
-      ...(interfaceName ? { interface_name: interfaceName } : {}),
-      ...(ips ? { ips } : {}),
-    })
+    signal?.throwIfAborted()
+    if (network.status === 'rejected' && schedule.status === 'rejected') throw schedule.reason
     return {
-      ...result,
-      message: summarizeCheckMessage(result),
-      items: result.items.map((item) => ({
-        ...item,
-        error: item.error ? humanizeAggregationMessage(item.error, item.error) : '',
-      })),
+      network: network.status === 'fulfilled' ? network.value : null,
+      schedule: schedule.status === 'fulfilled' ? schedule.value : null,
     }
-  }
-  setAggregationSysProxy(enabled: boolean) {
-    return this.callAggregation<AggregationStateDto>('/api/network/aggregation/sysproxy', { action: enabled ? 'on' : 'off' })
   }
 }

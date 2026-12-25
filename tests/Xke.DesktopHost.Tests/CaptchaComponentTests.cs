@@ -1,5 +1,6 @@
 using System.IO;
 using Xke.DesktopHost.Captcha;
+using Microsoft.ML.OnnxRuntime.Tensors;
 using Xunit;
 
 namespace Xke.DesktopHost.Tests;
@@ -37,6 +38,30 @@ public sealed class CaptchaComponentTests
                 || !Path.GetFileName(resolved).StartsWith("xke-captcha-component-", StringComparison.Ordinal))
                 throw new InvalidOperationException("Unsafe synthetic cleanup path");
             Directory.Delete(resolved, true);
+        }
+    }
+
+    // Synthetic blank input only: verify native runtime, model loading and output contract,
+    // not recognition accuracy and never a real sign-in challenge.
+    [NativeOcrFact]
+    public void NativeOcrRunsPinnedModelOnSyntheticBlankInput()
+    {
+        var root = AppContext.BaseDirectory;
+        Assert.True(new DesktopCaptchaRecognizer(root).IsAvailable);
+        using var recognizer = new OnnxCaptchaRecognizer(
+            Path.Combine(root, "ocr", "common_old.onnx"), Path.Combine(root, "ocr", "charset.json"));
+        var input = new DenseTensor<float>(new[] { 1, 1, 64, 128 });
+        input.Buffer.Span.Fill(1f);
+        var result = recognizer.Recognize(input);
+        Assert.NotNull(result);
+    }
+
+    private sealed class NativeOcrFactAttribute : FactAttribute
+    {
+        public NativeOcrFactAttribute()
+        {
+            if (Environment.GetEnvironmentVariable("XKE_TEST_NATIVE_OCR") != "1")
+                Skip = "Opt-in verified app-local native OCR smoke";
         }
     }
 }

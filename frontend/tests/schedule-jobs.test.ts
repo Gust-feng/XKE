@@ -115,7 +115,7 @@ describe('local cache rehydration', () => {
     const api = { getSchedule: vi.fn().mockResolvedValueOnce(current).mockResolvedValueOnce(selected), getLocalSemester: vi.fn().mockResolvedValue(adaptSemester(semester(), current)) }
     const signal = new AbortController().signal
     const result = await readScheduleCache(api, term, null, 2, signal)
-    expect(api.getSchedule.mock.calls).toEqual([[undefined, term, signal], [2, term, signal]])
+    expect(api.getSchedule.mock.calls).toEqual([[undefined, undefined, signal], [2, term, signal]])
     expect(api.getLocalSemester).toHaveBeenCalledWith(term, current, signal)
     expect(result.weeks.map((w) => w.viewedWeek)).toEqual([4, 2])
     expect(result.semester?.term.id).toBe(term)
@@ -124,7 +124,17 @@ describe('local cache rehydration', () => {
     const current = latest(), api = { getSchedule: vi.fn().mockResolvedValue(current), getLocalSemester: vi.fn().mockResolvedValue(adaptSemester(semester(), current)) }
     await readScheduleCache(api, term, null, undefined, new AbortController().signal)
     expect(api.getSchedule).toHaveBeenCalledTimes(1)
-    expect(api.getSchedule.mock.calls[0][1]).toBe(term)
+    expect(api.getSchedule.mock.calls[0][1]).toBeUndefined()
+  })
+  it('discovers a later term without querying the same week number in the wrong term', async () => {
+    const next = { academic_term: '2026-2027-2', label: '下学期' }
+    const current = adaptWeek(week(1, { term: next }))
+    const api = { getSchedule: vi.fn().mockResolvedValue(current), getLocalSemester: vi.fn().mockResolvedValue(adaptSemester(semester({ term: next }), current)) }
+    const result = await readScheduleCache(api, term, latest(), 4, new AbortController().signal)
+    expect(result.active).toBe(next.academic_term)
+    expect(api.getSchedule).toHaveBeenCalledOnce()
+    expect(api.getLocalSemester.mock.calls[0][0]).toBe(next.academic_term)
+    expect(result.weeks).toEqual([current])
   })
   it('keeps available semester data when a local week is absent, never falling back to school', async () => {
     const api = { getSchedule: vi.fn().mockRejectedValue(new ApiError(404, '没有缓存')), getLocalSemester: vi.fn().mockResolvedValue(adaptSemester(semester())) }

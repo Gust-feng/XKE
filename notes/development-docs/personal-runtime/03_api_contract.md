@@ -1,5 +1,26 @@
 > 2026-10-10：现第七版合成已锚定产品第一版，用户授权React runtime对接。当前接手先读 [后端技术手册](05_backend_technical_manual.md)；独立云协议API见 [06](06_protocol_host.md)。本文件以下API字段仍须按当前代码使用；旧Vue验收/纯mock状态只代表当时记录，不作为本轮证据。
 
+## 2026-12-25 本地活动与调停课缓存（最新）
+
+GET /api/activity-log：桌面证明、当前账号会话及 no-store；data 为 at、kind、origin、term、week、count、可选 operation_id（随机 GUID）的记录数组。仅记录实际完成/明确失败的工作，局部失败保留真实结果；课表实时保存、网络恢复/明确操作、真实送达的课前提醒、启动及成功调停课查询进入日志。按账号 info/activity_log.json，原子保存、90天/最多1000条，不保存任意原始错误、课表内容、凭据或个人明细。手动完整课表刷新在 GET /api/schedule/semester 与 POST /api/schedule/preferred 的可选 operation_id 传入同一 GUID，只有同账号同学期同标识两部分成功才合并 ScheduleSynced，单独成功仍记录其实际种类。旧无标识记录仅作前端同秒相邻显示归并。
+
+GET /api/academics/adjustments?academic_term=... 默认命中本地 students/<student_id>/info/academics/<term>/adjustments.json；缓存未命中才发学校 GET；refresh=true 显式跳过缓存。保留原 data 数组契约与 desktop proof、active session、no-store（不允许 HTTP 浏览器缓存）。按账号和严格学期隔离保存规范化调停课项与成功时间，明确的空数组也保存，缓存读取不要求学校会话有效。请求失败、解析失败、账号切换或取消不覆盖上次成功快照；原始学校 HTML/Cookie 不入缓存。成功学校获取并保存后记录 AdjustmentsUpdated，缓存命中不产生更新记录。其他教务报表仍按需查询，无持久化缓存。
+
+
+## 2026-12-25 学校周历下线（最新）
+
+用户决定不再保留学校周历/学校放假通知功能；撤销先前的 GET `/api/academics/calendar`、Calendar report、TeachingCalendarWeek DTO 及学校教学周历解析/固定 GET，访问旧路由返回404。保留调停课、考试、成绩、学分的真实只读查询，不改现有课表日期规则、学校会话、账号或设置。历史周历研究仅留文档备查，不再按生产功能解释。
+
+
+## 2026-12-25 学校教学周历（只读）
+
+GET `/api/academics/calendar?academic_term=YYYY-YYYY-1/2` 复用现行桌面证明与活跃账号会话校验，no-store。固定同域 GET `/jsxsd/jxzl/jxzl_query?xnxq01id=<term>`，当前与历史学期实机只读确认均返回所选学期；不提交页面 POST 表单。payload 数组条目为 `{week: number, dates: string[7], note: string}`，ISO 日期来自逐日 title，验证用户所选学期、周号、星期、周内连续与周间不重复；备注原文可空，空不等于放假。会话失效428，未知/错误结构502，不能把失败当成空日历。不得用全国节假日或最后教学周推断学校放假/课表变更。
+
+
+## 2026-12-25 桌面只读教务查询
+
+仅 desktop-webview 模式映射 GET /api/academics/{exams,classroom-exams,adjustments,grades,credits}。除 credits 外均传 academic_term（YYYY-YYYY-1/2）。请求依赖 X-XKE-Desktop 与 X-XKE-Session；服务核对活跃会话及账号所属可信 JW Cookie，只允许固定查询页 GET，不接受自定义 URL/Cookie，不自动登录，不落盘报表。成功 envelope data 为结构化数组，字段见 AcademicResponses.cs；学校明确未查询到数据才返回空数组。400 错误学期，401 无有效本地会话，409 会话切换取消，428 教务登录态过期，502 页面/读取异常，504 超时；响应 Cache-Control: no-store。前端显式点击重新连接时复用 /api/auth/connect 的可选 renew: true，依然遵循已有可信登录及验证码边界。
+
 ## 2026-11-10 课表学期身份修复
 
 POST /api/schedule/preferred只要有所选学期就始终提交academic_term，不再根据登录cached_schedule省略。GET /api/schedule/local未指定学期时先按日期/最新已识别学期确定默认学期；指定week_label仅在该学期内查询，缺周返回404。日期命中保留完整记录。响应字段、学期总表及单周修订的新鲜度规则不变。

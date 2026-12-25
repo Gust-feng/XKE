@@ -49,3 +49,9 @@ xke.campus-self-service.json
 
 # Dependency caches are never source artifacts
 **/node_modules/
+
+# Local assistant/cache state and imported design archives (never release source)
+/.workbuddy/
+/.dotnet_cli\ /
+/guanyun-*.zip
+/weather-design-kit-*.zip

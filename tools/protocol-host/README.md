@@ -12,7 +12,7 @@
 | `/etc/xke/protocol.env` | 从 `protocol.env.example` 复制的运行配置，部署者替换 API key |
 | `/var/lib/xke-protocol/` | 业务 JSON/CSV；由协议 unit 的 `StateDirectory=xke-protocol` 创建并交给 `xke` |
 
-部署者先创建 `xke` 系统用户/组，安装 .NET 8 ASP.NET Core runtime，确认 `/usr/bin/dotnet`，准备上述文件及 OCR venv。环境文件保留 `root:root`、权限 `600` 即可，systemd 以服务管理器权限读取并传入；不要放学校密码或 Cookie。`/opt/xke` 中程序、脚本和模型必须允许 `xke` 读取/执行。
+部署者先创建 `xke` 系统用户/组，安装 .NET 10 LTS ASP.NET Core runtime，确认 `/usr/bin/dotnet`，准备上述文件及 OCR venv。环境文件保留 `root:root`、权限 `600` 即可，systemd 以服务管理器权限读取并传入；不要放学校密码或 Cookie。`/opt/xke` 中程序、脚本和模型必须允许 `xke` 读取/执行。
 
 准备完成后，将两份 `.service` 文件复制到 `/etc/systemd/system/`，运行 `systemctl daemon-reload` 和 `systemctl enable --now xke-protocol.service`。这些操作在服务器上由部署者执行，本次开发未执行。协议 unit 使用 `Wants/After` 启动 OCR；OCR 单独失败/重启时保留协议进程及其内存学校会话，已有 Cookie 的资料/课表 GET 仍可使用。
 

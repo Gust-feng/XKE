@@ -34,8 +34,33 @@ public sealed class ScheduleService : IScheduleRefresh, IDisposable
 
     public ScheduleRefreshFeedback RefreshFeedback { get; } = new();
 
+    // Use the freshly authenticated client without publishing provisional credentials or a local session.
+    internal async Task<T> WithInitialWeekAsync<T>(TraditionalJwClient client, LoginRequest login,
+        Func<JwScheduleFetchResult, T> commit, CancellationToken token)
+    {
+        await _refreshGate.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            var request = new ScheduleRequest { Mode = "current" };
+            var result = _scheduleClient is NativeJwScheduleClient
+                ? await client.FetchScheduleAsync(request, new TraditionalJwScheduleHtmlParser(), token).ConfigureAwait(false)
+                : await _scheduleClient.FetchCookieAsync(login.User, login.Password, login.PreloginMode, request, token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            return commit(result);
+        }
+        catch (JwScheduleException ex) when (ex is JwCaptchaRequiredException or TraditionalJwSessionExpiredException)
+        {
+            throw new ScheduleException(409, "初始化期间教务会话已失效，请重新验证");
+        }
+        catch (JwScheduleException ex) { throw new ScheduleException(ex.StatusCode, ex.Message); }
+        finally { _refreshGate.Release(); }
+    }
+
+    internal Dictionary<string, object?> SaveInitialWeek(string sessionId, JwScheduleFetchResult result)
+        => SaveLivePayload(LoadContext(sessionId), result, new ScheduleRequest { Mode = "current" }, string.Empty, ActivityOrigin.Startup);
+
     public async Task<(string Message, SemesterScheduleData Payload)> FetchSemesterAsync(string sessionId, string academicTerm,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, string? operationId = null)
     {
         await _refreshGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -53,7 +78,10 @@ public sealed class ScheduleService : IScheduleRefresh, IDisposable
             catch (JwScheduleException ex) { throw new ScheduleException(ex.StatusCode, ex.Message); }
             var payload = ScheduleDataMapper.FromSemester(result, context.Profile);
             cancellationToken.ThrowIfCancellationRequested();
+            var revisionBeforeSave = _dataRoot.ScheduleRevision;
             payload = context.ScheduleStore.SaveSemesterSchedule(payload);
+            if (_dataRoot.ScheduleRevision != revisionBeforeSave)
+                new XkeActivityLogStore(_dataRoot).TryRecord(context.StudentStore, ActivityKind.SemesterUpdated, ActivityOrigin.OnDemand, payload.Term.AcademicTerm, operationId: operationId);
             RefreshFeedback.Succeeded(context.SessionId, payload.Term.AcademicTerm);
             return ("学期课表获取成功", payload);
         }
@@ -88,6 +116,7 @@ public sealed class ScheduleService : IScheduleRefresh, IDisposable
                 // Publish before releasing the gate. A following manual success can recover this
                 // failure even when the scheduler's catch continuation has not run yet.
                 RefreshFeedback.Failed(context.SessionId, term);
+                new XkeActivityLogStore(_dataRoot).TryRecord(context.StudentStore, ex is ScheduleException { StatusCode: 401 } ? ActivityKind.ScheduleNeedsLogin : ActivityKind.ScheduleFailed, ActivityOrigin.Background, term);
                 throw;
             }
         }
@@ -119,7 +148,7 @@ public sealed class ScheduleService : IScheduleRefresh, IDisposable
         Validate();
         if (snapshot.Schedule is { } schedule)
         {
-            SaveLivePayload(context, schedule, request, string.Empty);
+            SaveLivePayload(context, schedule, request, string.Empty, ActivityOrigin.Background);
             return;
         }
         try
@@ -130,7 +159,7 @@ public sealed class ScheduleService : IScheduleRefresh, IDisposable
                 context.Session.User, context.Credentials.Password, context.Session.PreloginMode, request, sessionId, cancellationToken,
                 validateContinuation: Validate).ConfigureAwait(false);
             Validate();
-            SaveLivePayload(context, result, request, snapshot.FallbackReason);
+            SaveLivePayload(context, result, request, snapshot.FallbackReason, ActivityOrigin.Background);
         }
         catch (JwScheduleException ex) { Validate(); throw new ScheduleException(ex.StatusCode, ex.Message); }
         catch { Validate(); throw; }
@@ -140,6 +169,19 @@ public sealed class ScheduleService : IScheduleRefresh, IDisposable
     {
         return _snapshotSource?.FetchAsync(context.Profile.StudentId, request, cancellationToken)
                ?? Task.FromResult(ScheduleSnapshotAttempt.Unavailable(string.Empty));
+    }
+
+    public IReadOnlyList<Dictionary<string, object?>> LoadLocalWeeks(string sessionId, string academicTerm)
+    {
+        var context = LoadContext(sessionId);
+        if (string.IsNullOrWhiteSpace(academicTerm)) throw new ScheduleException(400, "请指定学期");
+        // Calendar anchors are merged once by the caller. Do not rescan the semester for every undated week.
+        return context.ScheduleStore.LoadTermWeeks(academicTerm)
+            .Select(week => ScheduleDataMapper.NormalizeWeek(week, context.Profile, true, "local_cache",
+                "jw_schedule", "教务系统课表", "jw", string.Empty, null))
+            .OrderBy(week => DateTimeOffset.TryParse(week.GetValueOrDefault("updated_at")?.ToString(), out var captured)
+                ? captured : DateTimeOffset.MinValue)
+            .ToArray();
     }
 
     public (string Message, Dictionary<string, object?> Payload) LoadLocal(string sessionId, string weekLabel, string source, string academicTerm = "")
@@ -196,6 +238,11 @@ public sealed class ScheduleService : IScheduleRefresh, IDisposable
                 return ("课表已更新", SaveLivePayload(preferredContext, schedule, request, string.Empty));
             return await FetchCookieCoreAsync(sessionId, request, cancellationToken, snapshot.FallbackReason).ConfigureAwait(false);
         }
+        catch (Exception ex) when (ex is not OperationCanceledException and not ScheduleException { StatusCode: 409 })
+        {
+            new XkeActivityLogStore(_dataRoot).TryRecordSession(sessionId, ex is ScheduleException { StatusCode: 401 } ? ActivityKind.ScheduleNeedsLogin : ActivityKind.ScheduleFailed, ActivityOrigin.OnDemand, request.AcademicTerm);
+            throw;
+        }
         finally { _refreshGate.Release(); }
     }
 
@@ -204,6 +251,11 @@ public sealed class ScheduleService : IScheduleRefresh, IDisposable
     {
         await _refreshGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try { return await FetchCookieCoreAsync(sessionId, request, cancellationToken).ConfigureAwait(false); }
+        catch (Exception ex) when (ex is not OperationCanceledException and not ScheduleException { StatusCode: 409 })
+        {
+            new XkeActivityLogStore(_dataRoot).TryRecordSession(sessionId, ex is ScheduleException { StatusCode: 401 } ? ActivityKind.ScheduleNeedsLogin : ActivityKind.ScheduleFailed, ActivityOrigin.OnDemand, request.AcademicTerm);
+            throw;
+        }
         finally { _refreshGate.Release(); }
     }
 
@@ -315,7 +367,7 @@ public sealed class ScheduleService : IScheduleRefresh, IDisposable
         ScheduleContext context,
         JwScheduleFetchResult result,
         ScheduleRequest request,
-        string fallbackReason)
+        string fallbackReason, ActivityOrigin origin = ActivityOrigin.OnDemand)
     {
         if (DateTimeOffset.TryParse(result.RawPayload.GetValueOrDefault("updated_at")?.ToString(), out var incomingDate))
         {
@@ -336,6 +388,8 @@ public sealed class ScheduleService : IScheduleRefresh, IDisposable
             result.RawPayload,
             payload.GetValueOrDefault("source_key")?.ToString() ?? result.SourceKey,
             payload.GetValueOrDefault("week_label")?.ToString() ?? result.WeekLabel);
+        new XkeActivityLogStore(_dataRoot).TryRecord(context.StudentStore, ActivityKind.WeekUpdated, origin,
+            AcademicTerm(payload), ParseWeekNumber(payload.GetValueOrDefault("week_label")?.ToString()), operationId: request.OperationId);
         RefreshFeedback.Succeeded(context.SessionId, AcademicTerm(payload));
         return payload;
     }

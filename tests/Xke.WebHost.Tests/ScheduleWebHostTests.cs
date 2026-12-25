@@ -30,7 +30,7 @@ public sealed class ScheduleWebHostTests
             var service = new XkeWebHostService(new XkeWebHostOptions
             {
                 HostMode = "test-schedule",
-                RuntimeChannel = "dotnet8-test",
+                RuntimeChannel = "dotnet10-test",
                 WebRootPath = webRoot.RootPath,
                 ScheduleApiOptions = new Xke.Core.Schedule.ScheduleApiOptions(),
                 AuthDataRootPath = dataRoot.RootPath,

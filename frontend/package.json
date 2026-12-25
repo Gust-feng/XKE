@@ -1,7 +1,7 @@
 {
   "name": "schedule-desktop",
   "private": true,
-  "version": "1.0.7",
+  "version": "1.0.8",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -29,7 +29,7 @@
     "happy-dom": "^21.0.3",
     "oxlint": "^1.81.0",
     "typescript": "~6.0.2",
-    "vite": "^8.3.0",
+    "vite": "^8.4.6",
     "vitest": "^5.0.3"
   }
 }

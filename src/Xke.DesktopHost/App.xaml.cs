@@ -28,7 +28,8 @@ public partial class App : System.Windows.Application
         var resolvedPaths = XkePathResolver.Resolve();
         var dotNetRoot = ResolveDotNetWorkspaceRoot(resolvedPaths.AppBaseDirectory);
         _dataRoot = XkeDataRootFactory.CreateDefault(dotNetRoot, dotNetRoot);
-        var startupRegistrar = new WindowsDesktopStartupRegistrar();
+        var startupRegistrar = new WindowsDesktopStartupRegistrar(
+            development: File.Exists(Path.Combine(dotNetRoot, "XKE.DotNet8.sln")));
         var desktopSettings = _dataRoot.DesktopSettings().Load();
         var shouldStartHidden = IsStartupLaunch(e.Args)
                                 && desktopSettings.LaunchAtStartup
@@ -77,10 +78,9 @@ public partial class App : System.Windows.Application
             HostMode = "desktop-webview",
             NetworkExtension = extensionHost.Current,
             NetworkExtensionHost = extensionHost,
-            BandwidthComponent = BandwidthDeployment.Resolve(AppContext.BaseDirectory, _dataRoot.RootPath),
             CaptchaRecognizer = new Xke.DesktopHost.Captcha.DesktopCaptchaRecognizer(),
             AppUpdates = _appUpdates,
-            RuntimeChannel = "dotnet8-desktop",
+            RuntimeChannel = "dotnet10-desktop",
             DesktopWindowController = new DeferredDesktopWindowController(() => window),
             DesktopStartupRegistrar = startupRegistrar,
             DesktopRequestToken = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)),
@@ -97,10 +97,6 @@ public partial class App : System.Windows.Application
             window.EnterSilentStartupMode();
         }
 
-        if (_webHostService.LaunchResult?.BaseUrl is { } baseUrl)
-        {
-            _dataRoot.DesktopRuntime().Save(ResolvePort(baseUrl), Environment.ProcessId);
-        }
     }
 
     protected override void OnSessionEnding(System.Windows.SessionEndingCancelEventArgs e)
@@ -221,11 +217,6 @@ public partial class App : System.Windows.Application
             System.Diagnostics.Trace.TraceWarning("更新组件不可用，继续运行本地功能：{0}", ex.GetType().Name);
             return new DisabledAppUpdateBackend();
         }
-    }
-
-    private static int ResolvePort(string baseUrl)
-    {
-        return Uri.TryCreate(baseUrl, UriKind.Absolute, out var uri) ? uri.Port : 0;
     }
 
     private static bool IsStartupLaunch(IEnumerable<string> args)

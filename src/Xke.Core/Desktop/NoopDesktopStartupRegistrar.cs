@@ -2,10 +2,7 @@ namespace Xke.Core.Desktop;
 
 public sealed class NoopDesktopStartupRegistrar : IDesktopStartupRegistrar
 {
-    public bool? GetRegistrationState()
-    {
-        return null;
-    }
+    public StartupRegistration GetRegistrationState() => new(null);
 
     public void SetRegistrationState(bool enabled)
     {

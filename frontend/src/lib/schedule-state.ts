@@ -24,6 +24,7 @@ export function combineSchedule(semester: Schedule | null, weeks: Schedule[], se
   const base = semester || latest
   if (!base) return null
   const sameTerm = weeks.filter((w) => (w.term.id || w.term.name) === (base.term.id || base.term.name))
+    .sort((a, b) => (timestamp(a) ?? 0) - (timestamp(b) ?? 0))
   const appliedWeeks = sameTerm.filter((w) => !semester || isAtLeastAsRecent(w, semester))
   const overrides = new Set(appliedWeeks.map((w) => w.viewedWeek))
   const courses = semester ? semester.courses.flatMap((c) => {

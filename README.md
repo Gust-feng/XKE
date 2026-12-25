@@ -1,31 +1,21 @@
 # XKE
 
-## 2026-11-10 课表学期身份修复
+个人课表与校园网工具。Windows 桌面版使用 .NET 10 LTS、WPF/WebView2 与 React + TypeScript，持续沿用「合成」设计。
 
-开发桌面请使用 tools/run-desktop.ps1：未指定 -DataRoot 或 XKE_DOTNET_DATA_DIR 时默认 .runtime/development/data，与安装版的 %LOCALAPPDATA%/.XKE/data 分开。显式参数/环境优先；直接运行宿主仍需自行指定开发数据根，不复制凭据或迁移已有课表。
+## 功能
 
-课表以学期组织：schedules/<academic_term>/semester/ 保存整学期安排，weeks/ 保存同学期的单周快照（包括调课或空周）。默认恢复保留真实日期匹配的整份快照；本周缺缓存时回退最新已识别学期，同学期内再比较保存时间。
+- 课表：本地学期/周缓存、手动和后台同步、真实课前提醒。
+- 校园网：常规认证、连接恢复、可选独立扩展；不再提供实验性带宽聚合。
+- 其他：全国节假日、调停课（本地缓存与按需刷新）、考试、成绩与学分、软件活动时间线。
+- 桌面：本地账号恢复、可控验证码自动识别、自启动、关闭到托盘及应用更新。
 
-## 工作区验收候选：本地验证码自动识别
+## 下载和更新
 
-当前工作区已接入Windows本地OCR：首次人工验证码，可信账号后续默认开启且可关闭；只有明确验证码错误才换图重试，总共最多三次，其他错误立即停止并保留人工。模型和必要的官方VC++ DLL随包，无Python或额外运行库下载安装步骤。设置显示真实状态，周/学期/后台刷新共享续期策略。
+[GitHub Releases](https://github.com/Gust-feng/XKE/releases) 提供已正式发布的安装包和便携包。首次安装使用 XKE-win-Setup.exe，免安装使用 XKE-win-Portable.zip；便携包须完整解压后启动 XKE.exe。发布包包含 .NET 10 LTS 运行时，界面需要 WebView2。
 
-本地V1.0.2候选仅供用户验收，尚未作为GitHub正式版本发布；公开版本仍以Releases为准。真实隔离链路、测试、包体和新机验收限制见[当前任务板](notes/development-docs/personal-runtime/02_task_board.md)。
+设置中的版本入口可检查更新、自动下载和重启安装。开发运行时不会自我覆盖；正式更新保留 %LOCALAPPDATA%/.XKE/data，不随安装包替换个人数据。
 
-## V1.0.1 与更新
-
-公开仓库：[Gust-feng/XKE](https://github.com/Gust-feng/XKE)；发布页：[Releases](https://github.com/Gust-feng/XKE/releases)。正式版本由GitHub Actions验证、构建并发布，以Releases中的已发布资产为准。
-
-v1.0.0候选标签因CI发现凭据变更识别缺口而未发布，保留原标签；修复版以v1.0.1发布，自动更新仍只接受更高版本。
-
-设置→系统标题旁的版本入口可检查更新、自动下载、立即重启安装；自动模式不强退使用中的程序，在真正退出或下次启动应用。使用Velopack正式安装/便携包，开发bin不自我覆盖。数据保留在原本机目录，不随更新替换，不上传账号/课表/校园网凭据。
-
-构建：先`npm --prefix frontend run build`，再`pwsh -NoProfile -File tools/package-desktop.ps1`。默认生成artifacts/releases/1.0.2，严格禁止个人数据/私有密钥注入。详细发布资产及行为见[发布与更新手册](notes/development-docs/personal-runtime/08_release_and_updates.md)。
-
-个人课表与校园网工具。Windows版由.NET8后端与WPF/WebView2宿主运行，React + TypeScript负责界面。
-现第七版「合成」设计锚定为产品第一版，保持原布局与动效。新增独立ProtocolHost用于未来云服务器部署，复用同一学校HTTP协议和数据解析。
-
-当前主版本为 V1.0.2，正式标签对应已合入main的源码。已有实现、定向测试和真实使用的验证边界以任务板记录为准；开发期不新增旧业务文件迁移，正式发布后的数据变更须评估升级兼容。
+当前源码版本见 Directory.Build.props，实际公开版本以 Releases 为准。GitHub Actions 验证源码、构建草稿、上传并下载校验资产后发布，详细说明见[发布与更新手册](notes/development-docs/personal-runtime/08_release_and_updates.md)。
 
 ## 接手入口
 
@@ -37,7 +27,7 @@ v1.0.0候选标签因CI发现凭据变更识别缺口而未发布，保留原标
 
 源码、合成测试、依赖锁文件和必要技术说明参与版本管理。设计压缩包、编辑器状态、运行数据、构建/发布产物及真实配置只保留在本地；忽略文件不等于打包白名单，正式发布仍由独立门禁校验。
 
-必要源码按依赖分批提交，缓存、产物、真实配置及个人研究材料不提交。合入main并完成检查后，推送与Directory.Build.props版本一致的正式标签（例如v1.0.2）触发Actions；流程先验证，再生成草稿发布，上传资产重新下载校验后才公开。构建配置中的校园网自助地址通过Actions最小配置secret注入，不写入源码；不允许注入账号、密码、Cookie或token。
+必要源码按依赖分批提交，缓存、产物、真实配置及个人研究材料不提交。合入main并完成检查后，推送与Directory.Build.props版本一致的正式标签（例如 v1.0.8）触发Actions；流程先验证，再生成草稿发布，上传资产重新下载校验后才公开。正式公开包默认不打包私有校园网自助配置；任何按需配置仍经最小字段校验，不允许注入账号、密码、Cookie或token。
 
 ## 构建与本地运行
 
@@ -78,7 +68,7 @@ React开发可指定 `VITE_XKE_API_BASE_URL` 指向本机API。默认runtime同�
 | Xke.DesktopHost | WPF/WebView2、托盘、自启动、窗口控制 |
 | Xke.ProtocolHost | 跨平台无界面纯协议API，内存学校连接，ddddocr识别 |
 
-仓库为 `Z:/XKE`，共同分支 `refactor/personal-runtime`。前端写frontend/，后端写src/、后端tests/、tools/和notes，按目录分工，不全仓库暂存或覆盖另一方变更。
+当前主线为 main。前端在 frontend/，后端在 src/，测试、工具和维护说明分别在 tests/、tools/、notes/。
 
 ## 当前业务边界
 
@@ -89,13 +79,13 @@ React开发可指定 `VITE_XKE_API_BASE_URL` 指向本机API。默认runtime同�
 - 课表由服务器周次、节次和时间规范化，保留多时间段、原始学时说明、补充课程；正常空周有效。
 - 桌面个人快照服务优先，失败回退JW；学校失败保留缓存。校园网保活与课表刷新由C#后台执行，不依赖React页面生命周期。
 - 桌面课前提醒由 C# 后台发送，使用已知课程日期与真实时间，支持关闭及 15/30/45 分钟提前量；普通业务回执用于防止重启后重复提醒。
-- 当前校园网不支持主动断开、设备列表、流量统计或踢设备；设计预览不代表这些能力已经实现。
+- 校园网仅展示真实连接、运营商认证和已配置的扩展能力；主动断开仍需按实际网络状态确认，不把设计预览当作运行能力。
 - 应用更新使用固定 GitHub 来源和 Velopack；旧 Updater、公告、遥测、反馈、云控制/同步和选课不进入默认装配。旧移动教务实现、测试开关和缓存回退已退役；当前仅保留 JW 表单/Cookie 协议及已配置的课表快照来源。
 
 ## 数据
 
 桌面默认 `%LOCALAPPDATA%/.XKE/data`，可由 `XKE_DOTNET_DATA_DIR` 覆盖。
-普通profile/preferences为JSON，课表按 `students/<student_id>/schedules/<academic_term>/` 保存周与学期JSON/CSV；这是持久化物化副本，非浏览器缓存。
+普通 profile/preferences 为 JSON，调停课与活动日志以本账号 info/ 目录隔离保存；课表按 `students/<student_id>/schedules/<academic_term>/` 保存周与学期JSON/CSV；这是持久化物化副本，非浏览器缓存。
 密码、Cookie、桌面运行会话保留现有DPAPI。协议服务使用独立 `XKE_PROTOCOL_DATA_DIR`，学校登录材料只在内存，不调用DPAPI。
 
 私有配置/真实凭据/原始响应留在ignored开发数据或明确受限位置。公开技术手册仅记录协议结构、路径和脱敏测试；不部署、不提交、不删除旧目录。

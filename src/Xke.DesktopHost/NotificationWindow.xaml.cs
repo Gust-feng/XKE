@@ -90,16 +90,18 @@ internal sealed class DesktopNotificationPresenter : IDisposable
     private readonly Queue<Pending> _queue = new();
     private readonly XkeNotificationSettingsStore _store;
     private readonly Action _open;
+    private readonly Action<DesktopLessonReminder>? _openLesson;
     private NotificationWindow? _current;
     private string? _currentIdentity;
     private bool _disposed;
     public bool DoNotDisturb { get; private set; }
     public string? LastFailure { get; private set; }
 
-    public DesktopNotificationPresenter(XkeDataRoot root, Action open)
+    public DesktopNotificationPresenter(XkeDataRoot root, Action open, Action<DesktopLessonReminder>? openLesson = null)
     {
         _store = new(root);
         _open = open;
+        _openLesson = openLesson;
         DoNotDisturb = _store.LoadDoNotDisturb();
     }
     public void SetDoNotDisturb(bool value)
@@ -139,8 +141,9 @@ internal sealed class DesktopNotificationPresenter : IDisposable
         {
             bool Valid() => !_disposed && !item.Token.IsCancellationRequested && !Suppressed(item.Preview) && CanDeliver(item.CanDeliver);
             if (!Valid()) { LastFailure = "提醒已取消或暂不适合展示"; item.Completion.TrySetResult(false); continue; }
-            var card = item.Reminder is not null
-                ? new NotificationWindow(item.Reminder, _open, Valid, item.Preview)
+            var card = item.Reminder is { } reminder
+                ? new NotificationWindow(reminder,
+                    !item.Preview && _openLesson is not null ? () => _openLesson(reminder) : _open, Valid, item.Preview)
                 : new NotificationWindow(item.Title, item.Message, _open, Valid, item.Preview);
             _current = card;
             _currentIdentity = item.Identity;

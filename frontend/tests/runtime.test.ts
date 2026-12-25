@@ -4,6 +4,24 @@ import { RuntimeApi } from '../src/api/runtime'
 import { account, auth, captcha, response, semester, week } from './fixtures'
 
 describe('HTTP runtime', () => {
+  it('reports a rejected logout and retains the current session for a retry', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(response(auth()))
+      .mockResolvedValueOnce(response(null, 500)).mockResolvedValueOnce(response(auth()))
+    const api = new RuntimeApi(new HttpClient('', fetcher))
+    await api.login('20260001', 'synthetic')
+    await expect(api.logout()).rejects.toMatchObject({ status: 500 })
+    expect((await api.session()).student.student_id).toBe('20260001')
+  })
+  it('recovers desktop settings independently after a failed initial machine read', async () => {
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ development: { host_mode: 'desktop-webview' } })))
+      .mockResolvedValueOnce(response({ auth: auth() })).mockResolvedValueOnce(response(null, 500))
+      .mockResolvedValueOnce(response({ settings: account() }))
+      .mockResolvedValueOnce(response({ settings: { launch_at_startup: true }, startup_registered: true, startup_allowed: false }))
+    const api = new RuntimeApi(new HttpClient('', fetcher))
+    expect((await api.bootstrap())?.settings.desktopUnavailable).toBe(true)
+    await expect(api.getSettings()).resolves.toMatchObject({ desktopUnavailable: false, startupAllowed: false, launchAtLogin: true })
+  })
   it('binds the default browser transport to the global object', async () => {
     const fetcher = vi.fn<typeof fetch>(function (this: unknown) {
       expect(this).toBe(globalThis)
@@ -153,6 +171,16 @@ describe('HTTP runtime', () => {
     await api.syncSchedule(7, '2025-2026-2')
     expect(JSON.parse(String(fetcher.mock.calls[1][1]?.body))).toEqual({ mode: 'manual', manual_week: '3', academic_term: '2026-2027-1' })
     expect(JSON.parse(String(fetcher.mock.calls[2][1]?.body))).toEqual({ mode: 'manual', manual_week: '7', academic_term: '2025-2026-2' })
+  })
+  it('carries the same explicit refresh identity into both schedule requests', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(response(auth())).mockResolvedValueOnce(response(semester())).mockResolvedValueOnce(response(week()))
+    const api = new RuntimeApi(new HttpClient('', fetcher))
+    await api.login('20260001', 'test-password')
+    const op = 'b50a5d5b-7a54-4e06-9727-cc9318544aa1'
+    await api.getSemester('2026-2027-1', null, op)
+    await api.syncSchedule(3, '2026-2027-1', op)
+    expect(String(fetcher.mock.calls[1][0])).toContain('operation_id=' + op)
+    expect(JSON.parse(String(fetcher.mock.calls[2][1]?.body))).toMatchObject({operation_id: op})
   })
   it('a historical startup cache cannot make refresh omit its semester', async () => {
     const term = '2024-2025-1'
@@ -305,7 +333,7 @@ describe('cancellable local background reads', () => {
     const api = new RuntimeApi(new HttpClient('', fetcher))
     let settled = false
     const pending = api.getJobs().finally(() => { settled = true })
-    const assertion = expect(pending).rejects.toMatchObject({ status: 503 })
+    const assertion = expect(pending).resolves.toMatchObject({ network: null, schedule: { enabled: false } })
     await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2))
     expect(settled).toBe(false)
     resolve(response({ enabled: false, next_run_at: null, last_run_at: null, last_error: '' }))

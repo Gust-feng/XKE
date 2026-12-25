@@ -1,6 +1,6 @@
 # Xke.ProtocolHost
 
-独立的 .NET 8 ASP.NET Core 协议服务，用于个人服务器部署。复用 `DirectJwLoginProtocol`、`TraditionalJwClient`、现有资料/课表解析器及业务模型；不加载桌面宿主、网页、浏览器或 JavaScript。ddddocr 由独立 sidecar 提供。
+独立的 .NET 10 LTS ASP.NET Core 协议服务，用于个人服务器部署。复用 `DirectJwLoginProtocol`、`TraditionalJwClient`、现有资料/课表解析器及业务模型；不加载桌面宿主、网页、浏览器或 JavaScript。ddddocr 由独立 sidecar 提供。
 
 ## 配置与启动
 

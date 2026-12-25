@@ -31,6 +31,23 @@ public sealed class XkeScheduleStore
 
     public string SchedulesDirectory => _studentStore.SchedulesDirectory;
 
+    public IEnumerable<Dictionary<string, object?>> LoadTermWeeks(string academicTerm)
+    {
+        if (string.IsNullOrWhiteSpace(academicTerm)) yield break;
+        var root = Path.Combine(SchedulesDirectory, XkeDataRoot.SanitizePathSegment(academicTerm), "weeks");
+        if (!XkeDataRoot.IsPathInsideRoot(SchedulesDirectory, root) || !Directory.Exists(root)) yield break;
+        foreach (var path in Directory.EnumerateFiles(root, "jw_schedule.json", SearchOption.AllDirectories))
+        {
+            var week = ReadJson(path);
+            if (week?.GetValueOrDefault("term") is not Dictionary<string, object?> metadata
+                || metadata.GetValueOrDefault("academic_term")?.ToString() != academicTerm
+                || week.GetValueOrDefault("rows") is not List<object?>
+                || ParseWeekNumber(week.GetValueOrDefault("week_label")?.ToString() ?? "") is not > 0)
+                continue;
+            yield return week;
+        }
+    }
+
     public SemesterScheduleData SaveSemesterSchedule(SemesterScheduleData payload)
     {
         var existing = LoadSemesterSchedule(payload.Term.AcademicTerm);
@@ -40,9 +57,13 @@ public sealed class XkeScheduleStore
         var csv = Path.Combine(directory, "semester_schedule.csv");
         payload = payload with { SavedFiles = [_root.RelativePath(json), _root.RelativePath(csv)], Cached = false };
         var dictionary = JsonValueConverter.ToDictionary(JsonSerializer.SerializeToElement(payload));
-        WriteScheduleCsv(csv, dictionary);
-        AtomicFile.WriteText(json, JsonSerializer.Serialize(payload, JsonOptions));
-        return payload;
+        return AtomicFile.WithRollback([csv], () =>
+        {
+            WriteScheduleCsv(csv, dictionary);
+            AtomicFile.WriteText(json, JsonSerializer.Serialize(payload, JsonOptions));
+            _root.MarkScheduleChanged();
+            return payload;
+        });
     }
 
     public SemesterScheduleData? LoadSemesterSchedule(string academicTerm = "")
@@ -89,21 +110,24 @@ public sealed class XkeScheduleStore
 
         Directory.CreateDirectory(weekDirectory);
         var normalizedPath = Path.Combine(weekDirectory, $"{resolvedSourceKey}.json");
-        var savedFiles = new List<string> { _root.RelativePath(normalizedPath) };
-        if (rawPayload.Count > 0)
-        {
-            var rawPath = Path.Combine(weekDirectory, $"{resolvedSourceKey}_raw.json");
-            savedFiles.Add(_root.RelativePath(rawPath));
-            WriteJson(rawPath, rawPayload);
-        }
-
+        var rawPath = Path.Combine(weekDirectory, $"{resolvedSourceKey}_raw.json");
         var csvPath = Path.Combine(weekDirectory, $"{resolvedSourceKey}.csv");
-        savedFiles.Add(_root.RelativePath(csvPath));
-        WriteScheduleCsv(csvPath, payload);
+        return AtomicFile.WithRollback(rawPayload.Count > 0 ? [rawPath, csvPath] : [csvPath], () =>
+        {
+            var savedFiles = new List<string> { _root.RelativePath(normalizedPath) };
+            if (rawPayload.Count > 0)
+            {
+                savedFiles.Add(_root.RelativePath(rawPath));
+                WriteJson(rawPath, rawPayload);
+            }
+            savedFiles.Add(_root.RelativePath(csvPath));
+            WriteScheduleCsv(csvPath, payload);
 
-        payload["saved_files"] = savedFiles.Cast<object?>().ToList();
-        WriteJson(normalizedPath, payload);
-        return savedFiles;
+            payload["saved_files"] = savedFiles.Cast<object?>().ToList();
+            WriteJson(normalizedPath, payload);
+            _root.MarkScheduleChanged();
+            return savedFiles;
+        });
     }
 
     public Dictionary<string, object?>? LoadLatestSourceSchedule(IReadOnlyList<string> sourceKeys, string academicTerm = "")

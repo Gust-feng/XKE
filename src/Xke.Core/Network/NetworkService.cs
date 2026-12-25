@@ -31,21 +31,6 @@ public sealed class NetworkService : INetworkMaintenance, IDisposable
     private readonly INetworkExtension? _extension;
     private readonly INetworkExtensionHost? _extensionHost;
     private readonly Func<string, int, CancellationToken, Task<bool>> _tcpProbe;
-    private readonly object _observationLock = new();
-    private (string Session, bool Connected)? _observation;
-
-    public (string Session, bool Connected)? LastConnectionObservation
-    {
-        get { lock (_observationLock) return _observation; }
-    }
-
-    private void ObserveConnection(string sessionId, NetworkStatusPayload status)
-    {
-        lock (_observationLock)
-        {
-            _observation = (sessionId, status.CampusConnected && status.InternetConnected);
-        }
-    }
 
     public NetworkService(
         XkeDataRoot dataRoot,
@@ -96,15 +81,7 @@ public sealed class NetworkService : INetworkMaintenance, IDisposable
         NetworkConfigRequest request)
     {
         var context = LoadContext(sessionId);
-        if (request.HeartbeatIntervalMinutes is < 1 or > 1440)
-            throw new NetworkException(400, "心跳间隔须为1到1440分钟");
-
-        var updatedSettings = AuthSettingsCatalog.Apply(
-            context.Settings,
-            new PreferencesRequest { Network = request });
-        context.StudentStore.SavePreferences(updatedSettings);
-        SaveProviderCredentials(context.StudentStore, request);
-
+        AuthSettingsCatalog.ValidateNetworkPatch(request);
         var ext = ActiveExtension;
         var extensionActive = IsExtensionAuthorized(context);
         if (extensionActive && ext is not null)
@@ -117,27 +94,48 @@ public sealed class NetworkService : INetworkMaintenance, IDisposable
                 throw new NetworkException(400, "MAC 地址需为 12 位十六进制字符");
         }
 
-        if (extensionActive && ext is not null && (request.ExtensionEnabled.HasValue || request.ExtensionProfiles is not null || request.Gateway is not null || request.MacOverride is not null))
-        {
-            var currentExt = context.StudentStore.NetworkCredentials().LoadNetworkExtension() ?? new StoredNetworkExtensionDocument();
-            var nextMac = request.MacOverride is null
-                ? currentExt.MacOverride
-                : string.IsNullOrWhiteSpace(request.MacOverride) ? string.Empty : ext.CleanMac(request.MacOverride);
-            context.StudentStore.NetworkCredentials().SaveNetworkExtension(new StoredNetworkExtensionDocument
-            {
-                Enabled = request.ExtensionEnabled ?? currentExt.Enabled,
-                ProfilesText = request.ExtensionProfiles ?? currentExt.ProfilesText,
-                Gateway = request.Gateway?.Trim() ?? currentExt.Gateway,
-                MacOverride = nextMac,
-                LastOkProfile = currentExt.LastOkProfile,
-                LastConnectedIp = currentExt.LastConnectedIp,
-                LastConnectedMac = currentExt.LastConnectedMac,
-                UpdatedAt = DateTimeOffset.Now.ToString("O"),
-            });
-        }
+        var editsExtension = request.ExtensionEnabled.HasValue || request.ExtensionProfiles is not null
+            || request.Gateway is not null || request.MacOverride is not null;
+        if (editsExtension && !extensionActive)
+            throw new NetworkException(400, "当前账号无法使用此扩展");
 
-        var refreshed = LoadContext(sessionId);
-        return ("校园网配置已保存", BuildConfigPayload(refreshed));
+        var edits = new (string Provider, string Account, string Password)[]
+        {
+            ("campus", request.CampusAccount, request.CampusPassword),
+            ("telecom", request.TelecomAccount, request.TelecomPassword),
+            ("unicom", request.UnicomAccount, request.UnicomPassword),
+            ("mobile", request.MobileAccount, request.MobilePassword),
+        }.Where(edit => !string.IsNullOrWhiteSpace(edit.Account) || !string.IsNullOrEmpty(edit.Password)).ToArray();
+
+        return context.StudentStore.CommitNetworkSettings(edits.Select(edit => edit.Provider), editsExtension, () =>
+        {
+            context.StudentStore.UpdatePreferences(current => AuthSettingsCatalog.Apply(
+                current ?? context.Settings, new PreferencesRequest { Network = request }));
+            foreach (var edit in edits)
+                SaveProviderCredential(context.StudentStore, edit.Provider, edit.Account, edit.Password);
+            if (editsExtension && ext is not null)
+            {
+                var currentExt = context.StudentStore.NetworkCredentials().LoadNetworkExtension() ?? new StoredNetworkExtensionDocument();
+                var changedGateway = request.Gateway is not null && request.Gateway.Trim() != currentExt.Gateway;
+                var nextMac = request.MacOverride is null
+                    ? currentExt.MacOverride
+                    : string.IsNullOrWhiteSpace(request.MacOverride) ? string.Empty : ext.CleanMac(request.MacOverride);
+                context.StudentStore.NetworkCredentials().SaveNetworkExtension(new StoredNetworkExtensionDocument
+                {
+                    Enabled = request.ExtensionEnabled ?? currentExt.Enabled,
+                    ProfilesText = request.ExtensionProfiles ?? currentExt.ProfilesText,
+                    Gateway = request.Gateway?.Trim() ?? currentExt.Gateway,
+                    MacOverride = nextMac,
+                    LastOkProfile = currentExt.LastOkProfile,
+                    LastConnectedIp = changedGateway ? string.Empty : currentExt.LastConnectedIp,
+                    LastConnectedMac = changedGateway ? string.Empty : currentExt.LastConnectedMac,
+                    UpdatedAt = DateTimeOffset.Now.ToString("O"),
+                });
+            }
+
+            var refreshed = LoadContext(sessionId);
+            return ("校园网配置已保存", BuildConfigPayload(refreshed));
+        });
     }
 
     public async Task<(string Message, NetworkStatusPayload Payload)> GetStatusAsync(
@@ -146,7 +144,6 @@ public sealed class NetworkService : INetworkMaintenance, IDisposable
     {
         var context = LoadContext(sessionId);
         var status = await DetectStatusAsync(context, cancellationToken).ConfigureAwait(false);
-        ObserveConnection(sessionId, status);
         return ("校园网状态已刷新", status);
     }
 
@@ -159,20 +156,25 @@ public sealed class NetworkService : INetworkMaintenance, IDisposable
         {
             var context = LoadContext(sessionId);
             var extDoc = context.StudentStore.NetworkCredentials().LoadNetworkExtension() ?? new StoredNetworkExtensionDocument();
-            if (!IsExtensionAuthorized(context))
+            if (!extDoc.Enabled || !IsExtensionAuthorized(context))
                 throw new NetworkException(501, "当前认证模式暂不支持断开校园网");
 
+            var revision = ConfigurationRevision(context, false);
             var before = await DetectStatusAsync(context, cancellationToken).ConfigureAwait(false);
-            var localIp = !string.IsNullOrWhiteSpace(extDoc.LastConnectedIp) ? extDoc.LastConnectedIp : ResolveLocalIp(before);
-            var account = !string.IsNullOrWhiteSpace(extDoc.LastOkProfile)
-                ? extDoc.LastOkProfile
-                : Text(before.Portal.GetValueOrDefault("online_user"));
-
-            if (string.IsNullOrWhiteSpace(account) || string.IsNullOrWhiteSpace(localIp))
+            if (ConfigurationRevision(LoadContext(sessionId), false) != revision)
+                throw new NetworkException(409, "配置已变更，请刷新连接状态");
+            var localIp = ResolveLocalIp(before);
+            var account = Text(before.Portal.GetValueOrDefault("online_user"));
+            if (string.IsNullOrWhiteSpace(account) && localIp == extDoc.LastConnectedIp)
+                account = extDoc.LastOkProfile;
+            if (!before.DisconnectSupported || string.IsNullOrWhiteSpace(account) || string.IsNullOrWhiteSpace(localIp))
                 throw new NetworkException(400, "当前未记录可注销的校园网会话");
 
-            await ActiveExtension!.DisconnectAsync(new NetworkExtensionDisconnectContext(
+            var disconnected = await ActiveExtension!.DisconnectAsync(new NetworkExtensionDisconnectContext(
                 extDoc.Gateway, context.Settings.Network.PortalUrl, localIp, account, SendHttpForExtensionAsync), cancellationToken).ConfigureAwait(false);
+            if (!disconnected) throw new NetworkException(502, "校园网注销请求未成功，请刷新确认");
+            if (ConfigurationRevision(LoadContext(sessionId), false) != revision)
+                throw new NetworkException(409, "配置已变更，请刷新连接状态");
 
             context.StudentStore.NetworkCredentials().SaveNetworkExtension(new StoredNetworkExtensionDocument
             {
@@ -190,7 +192,7 @@ public sealed class NetworkService : INetworkMaintenance, IDisposable
             var status = await DetectStatusAsync(refreshed, cancellationToken).ConfigureAwait(false);
             var msg = status.InternetConnected ? "已发送注销请求，请刷新确认" : "校园网已断开";
             var finalStatus = status with { Action = "disconnect", Message = msg };
-            ObserveConnection(sessionId, finalStatus);
+            new XkeActivityLogStore(_dataRoot).TryRecord(context.StudentStore, status.InternetConnected ? ActivityKind.NetworkDisconnectRequested : ActivityKind.NetworkDisconnected, ActivityOrigin.OnDemand);
             return (msg, finalStatus);
         }
         finally
@@ -214,8 +216,18 @@ public sealed class NetworkService : INetworkMaintenance, IDisposable
         try
         {
             var result = await MaintainCoreAsync(sessionId, request, background, cancellationToken).ConfigureAwait(false);
-            ObserveConnection(sessionId, result.Payload);
+            var payload = result.Payload;
+            var origin = background ? ActivityOrigin.Background : ActivityOrigin.OnDemand;
+            var log = new XkeActivityLogStore(_dataRoot);
+            if (!string.IsNullOrWhiteSpace(payload.OperationError)) log.TryRecordSession(sessionId, ActivityKind.NetworkFailed, origin);
+            else if (payload.CampusConnected && payload.InternetConnected && payload.Action is "heartbeat" or "extension") log.TryRecordSession(sessionId, ActivityKind.NetworkRestored, origin);
+            else if (!background && payload.InternetConnected) log.TryRecordSession(sessionId, ActivityKind.NetworkOnline, origin);
             return result;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException and not NetworkException { StatusCode: 409 })
+        {
+            new XkeActivityLogStore(_dataRoot).TryRecordSession(sessionId, ActivityKind.NetworkFailed, background ? ActivityOrigin.Background : ActivityOrigin.OnDemand);
+            throw;
         }
         finally { _maintenanceGate.Release(); }
     }
@@ -397,7 +409,6 @@ public sealed class NetworkService : INetworkMaintenance, IDisposable
             {
                 ConnectedAccount = ext.MaskProfile(result.SelectedProfile),
                 MacDisplay = ext.FormatMac(result.SelectedMac),
-                DisconnectSupported = true,
             };
             RecordNetworkAuth(context.StudentStore, provider, result.SelectedProfile, true, refreshed, result.Attempts, result.Message);
             return (result.Message, refreshed);
@@ -601,7 +612,10 @@ public sealed class NetworkService : INetworkMaintenance, IDisposable
         var external = await CheckExternalConnectivityAsync(settings, gatewayUri, enableTcpFallback: extensionEnabled, cancellationToken).ConfigureAwait(false);
 
         var internetConnected = external.GetValueOrDefault("connected") is true;
+        // Extensions can provide their own profiles without exposing them to the host.
         var hasExtensionProfiles = extensionAvailable;
+        var currentIp = string.IsNullOrWhiteSpace(localIp) ? Text(networkInterface.GetValueOrDefault("ipv4")) : localIp;
+        var sameConnection = campusConnected && currentIp.Length > 0 && currentIp == extDoc.LastConnectedIp;
         var connectedAccount = string.Empty;
         var macDisplay = string.Empty;
         if (extensionEnabled && ext is not null)
@@ -609,14 +623,16 @@ public sealed class NetworkService : INetworkMaintenance, IDisposable
             var portalUser = Text(portal.GetValueOrDefault("online_user"));
             connectedAccount = !string.IsNullOrWhiteSpace(portalUser)
                 ? ext.MaskProfile(portalUser)
-                : internetConnected ? ext.MaskProfile(extDoc.LastOkProfile) : string.Empty;
-            macDisplay = !string.IsNullOrWhiteSpace(extDoc.LastConnectedMac)
+                : internetConnected && sameConnection ? ext.MaskProfile(extDoc.LastOkProfile) : string.Empty;
+            macDisplay = sameConnection && !string.IsNullOrWhiteSpace(extDoc.LastConnectedMac)
                 ? ext.FormatMac(extDoc.LastConnectedMac)
                 : ext.CleanMac(extDoc.MacOverride) is { Length: 12 } ov
                     ? ext.FormatMac(ov)
                     : "随机生成";
         }
-        var disconnectSupported = extensionEnabled && internetConnected && (!string.IsNullOrWhiteSpace(extDoc.LastOkProfile) || !string.IsNullOrWhiteSpace(Text(portal.GetValueOrDefault("online_user"))));
+        var disconnectSupported = extensionEnabled && campusConnected && internetConnected && currentIp.Length > 0
+            && (sameConnection && !string.IsNullOrWhiteSpace(extDoc.LastOkProfile)
+                || !string.IsNullOrWhiteSpace(Text(portal.GetValueOrDefault("online_user"))));
 
         return new NetworkStatusPayload(
             CheckedAt: DateTimeOffset.Now.ToString("O"),
@@ -900,14 +916,6 @@ public sealed class NetworkService : INetworkMaintenance, IDisposable
         }
 
         return result;
-    }
-
-    private static void SaveProviderCredentials(XkeStudentStore studentStore, NetworkConfigRequest request)
-    {
-        SaveProviderCredential(studentStore, "campus", request.CampusAccount, request.CampusPassword);
-        SaveProviderCredential(studentStore, "telecom", request.TelecomAccount, request.TelecomPassword);
-        SaveProviderCredential(studentStore, "unicom", request.UnicomAccount, request.UnicomPassword);
-        SaveProviderCredential(studentStore, "mobile", request.MobileAccount, request.MobilePassword);
     }
 
     private static void SaveProviderCredential(XkeStudentStore studentStore, string provider, string account, string password)

@@ -30,7 +30,7 @@ public sealed class XkeWebHostServiceTests
         var config = await client.GetFromJsonAsync<HostConfigResponse>("/api/config");
         Assert.NotNull(config);
         Assert.Equal("auto", config!.PreloginMode);
-        Assert.Equal("dotnet8-test", config.Development.Channel);
+        Assert.Equal("dotnet10-test", config.Development.Channel);
         Assert.Equal("test-shell", config.Development.HostMode);
 
         var index = await client.GetStringAsync("/");
@@ -232,7 +232,7 @@ public sealed class XkeWebHostServiceTests
             AuthDataRootPath = dataRoot.RootPath,
             EnableBackgroundTasks = false,
             HostMode = "desktop-webview",
-            RuntimeChannel = "dotnet8-test",
+            RuntimeChannel = "dotnet10-test",
             WebRootPath = webRoot.RootPath,
         });
 
@@ -245,7 +245,7 @@ public sealed class XkeWebHostServiceTests
             AuthDataRootPath = dataRoot.RootPath,
             EnableBackgroundTasks = false,
             HostMode = "desktop-webview",
-            RuntimeChannel = "dotnet8-test",
+            RuntimeChannel = "dotnet10-test",
             WebRootPath = webRoot.RootPath,
         });
 

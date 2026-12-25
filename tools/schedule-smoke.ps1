@@ -240,7 +240,7 @@ if ([string]::IsNullOrWhiteSpace($User)) {
 $securePassword = Read-Host "Password" -AsSecureString
 $password = ConvertTo-PlainText $securePassword
 
-$dataRoot = Join-Path ([IO.Path]::GetTempPath()) ("xke-dotnet8-schedule-smoke-" + [guid]::NewGuid().ToString("N"))
+$dataRoot = Join-Path ([IO.Path]::GetTempPath()) ("xke-dotnet10-schedule-smoke-" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $dataRoot | Out-Null
 
 $hostInfo = $null

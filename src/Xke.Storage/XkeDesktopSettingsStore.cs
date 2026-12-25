@@ -1,4 +1,3 @@
-using System.Text.Json;
 using Xke.Contracts.Models;
 using Xke.Security;
 
@@ -6,12 +5,6 @@ namespace Xke.Storage;
 
 public sealed class XkeDesktopSettingsStore
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        WriteIndented = true,
-        PropertyNameCaseInsensitive = true,
-    };
-
     private readonly XkeDataRoot _root;
     private readonly LocalEncryptedFileStore _encrypted = new();
 
@@ -22,20 +15,18 @@ public sealed class XkeDesktopSettingsStore
 
     public string SettingsPath => _root.DesktopSettingsPath;
 
-    public DesktopSettingsDocument Load()
+    public DesktopSettingsDocument Load(bool allowFallback = true)
     {
-        if (!File.Exists(SettingsPath))
-        {
-            return CreateDefault();
-        }
-
+        if (!File.Exists(SettingsPath)) return CreateDefault();
         try
         {
-            var document = _encrypted.ReadJson<DesktopSettingsDocument>(SettingsPath);
-            return Normalize(document);
+            return Normalize(_encrypted.ReadJson<DesktopSettingsDocument>(SettingsPath)
+                ?? throw new InvalidDataException("桌面设置为空。"));
         }
-        catch
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
+            or FormatException or System.Text.Json.JsonException or InvalidOperationException)
         {
+            if (!allowFallback) throw new InvalidOperationException("桌面设置无法读取，已保留原文件。", ex);
             return CreateDefault();
         }
     }
@@ -43,7 +34,8 @@ public sealed class XkeDesktopSettingsStore
     public string Save(DesktopSettingsDocument settings)
     {
         var normalized = Normalize(settings);
-        _encrypted.WriteJson(SettingsPath, normalized);
+        // The DPAPI purpose must refer to the final path, not the temporary file.
+        AtomicFile.Write(SettingsPath, temp => _encrypted.WriteJson(temp, normalized, Path.GetFullPath(SettingsPath).Replace('\\', '/')));
         return _root.RelativePath(SettingsPath);
     }
 

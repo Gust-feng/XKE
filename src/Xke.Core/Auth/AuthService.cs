@@ -13,6 +13,9 @@ public sealed class AuthService : IDisposable
 {
     private readonly Func<string, string, DirectJwLoginProtocol> _protocolFactory;
     private readonly AutomaticCaptchaLogin? _automatic;
+    private readonly ConcurrentDictionary<string, byte> _ownedSessions = new(StringComparer.Ordinal);
+    private readonly bool _desktop;
+    private readonly object _bootstrapGate = new();
     private long _loginGeneration;
     private string? _activeSessionId;
     public string? ActiveSessionId => Volatile.Read(ref _activeSessionId);
@@ -22,10 +25,11 @@ public sealed class AuthService : IDisposable
     private readonly TraditionalJwSessionRuntimeStore _traditionalJwSessions;
     private readonly ConcurrentDictionary<string, PendingProtocolLogin> _protocolLogins = new(StringComparer.Ordinal);
 
-    public AuthService(XkeDataRoot dataRoot, ScheduleService scheduleService, TraditionalJwSessionRuntimeStore traditionalJwSessions, Func<string, string, DirectJwLoginProtocol>? protocolFactory = null, AutomaticCaptchaLogin? automatic = null)
+    public AuthService(XkeDataRoot dataRoot, ScheduleService scheduleService, TraditionalJwSessionRuntimeStore traditionalJwSessions, Func<string, string, DirectJwLoginProtocol>? protocolFactory = null, AutomaticCaptchaLogin? automatic = null, bool desktop = false)
     {
         _dataRoot = dataRoot;
         _automatic = automatic;
+        _desktop = desktop;
         _scheduleService = scheduleService;
         _traditionalJwSessions = traditionalJwSessions;
         _protocolFactory = protocolFactory ?? ((user, password) => new DirectJwLoginProtocol(user, password));
@@ -74,7 +78,7 @@ public sealed class AuthService : IDisposable
             }
             ValidateLogin();
             var challengeId = Guid.NewGuid().ToString("N");
-            _protocolLogins[challengeId] = new PendingProtocolLogin(user, password, NormalizePreloginMode(request.PreloginMode), existing, protocol, DateTimeOffset.Now.AddMinutes(2), generation, authenticated);
+            _protocolLogins[challengeId] = new PendingProtocolLogin(user, password, NormalizePreloginMode(request.PreloginMode), protocol, DateTimeOffset.Now.AddMinutes(2), generation, authenticated);
             if (authenticated)
             {
                 var completed = await SubmitProtocolCaptchaAsync(new JwCaptchaSubmitRequest { ChallengeId = challengeId, CaptchaCode = string.Empty }, cancellationToken).ConfigureAwait(false);
@@ -126,69 +130,70 @@ public sealed class AuthService : IDisposable
                 throw new AuthException(ex.StatusCode is 400 or 401 ? ex.StatusCode : 502, ex.Message);
             }
             var jwSession = pending.Protocol.TransferAuthenticatedSession();
-            StudentProfileDocument profile;
             try
             {
-                profile = await jwSession.FetchStudentProfileAsync(cancellationToken).ConfigureAwait(false);
+                var profile = await jwSession.FetchStudentProfileAsync(cancellationToken).ConfigureAwait(false);
+                var login = new LoginRequest { User = pending.User, Password = pending.Password, PreloginMode = pending.PreloginMode };
+                var payload = await _scheduleService.WithInitialWeekAsync(jwSession, login, week =>
+                {
+                    lock (_bootstrapGate)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        if (pending.Generation != Volatile.Read(ref _loginGeneration))
+                            throw new AuthException(409, "登录操作已取消");
+                        var student = _dataRoot.ForStudent(profile.StudentId);
+                        return student.CommitInitialization(pending.User,
+                            () => CommitLogin(pending, student, profile, jwSession, week));
+                    }
+                }, cancellationToken).ConfigureAwait(false);
+                return ("登录成功", payload);
             }
             catch
             {
                 jwSession.Dispose();
                 throw;
             }
-
-            cancellationToken.ThrowIfCancellationRequested();
-            if (pending.Generation != Volatile.Read(ref _loginGeneration)) { jwSession.Dispose(); throw new AuthException(409, "登录操作已取消"); }
-            var previousJwSession = _dataRoot.JwSessions().Load(pending.User);
-            var store = _dataRoot.ForStudent(profile.StudentId);
-            var displayPreference = store.LoadProfile();
-            if (displayPreference is not null) profile = WithNickname(profile, displayPreference.Nickname, displayPreference.UseNickname);
-            using var snapshot = StudentInitializationSnapshot.Capture(_dataRoot, store);
-            var credentials = new StoredCredentialDocument
-            {
-                User = pending.User,
-                Password = pending.Password,
-                StudentId = profile.StudentId,
-                TrustedLoginToken = string.IsNullOrWhiteSpace(pending.PreviousCredentials?.TrustedLoginToken)
-                    ? CreateTrustedLoginToken()
-                    : pending.PreviousCredentials.TrustedLoginToken,
-                UpdatedAt = DateTimeOffset.Now.ToString("O"),
-            };
-            var sessionId = string.Empty;
-            try
-            {
-                store.SaveProfile(profile);
-                var settings = AuthSettingsCatalog.WithPreloginMode(store.LoadPreferences() ?? AuthSettingsCatalog.CreateDefault(), pending.PreloginMode);
-                store.SavePreferences(settings);
-                _dataRoot.Credentials().Save(credentials);
-                sessionId = _dataRoot.Sessions().Create(pending.User, profile.StudentId, pending.PreloginMode).SessionId;
-                _traditionalJwSessions.Store(sessionId, jwSession);
-                _dataRoot.JwSessions().Save(jwSession.ExportStoredSession());
-                var schedule = await _scheduleService.FetchCookieAsync(sessionId, new ScheduleRequest { Mode = "current" }, cancellationToken).ConfigureAwait(false);
-                if (schedule.Payload.GetValueOrDefault("status")?.ToString() == "captcha_required")
-                    throw new AuthException(409, "初始化期间教务会话已失效，请重新验证");
-                // A successfully parsed empty week is a valid initial schedule.
-                _dataRoot.JwSessions().Save(jwSession.ExportStoredSession());
-                cancellationToken.ThrowIfCancellationRequested();
-                if (pending.Generation != Volatile.Read(ref _loginGeneration)) throw new AuthException(409, "登录操作已取消");
-                _automatic?.Reset(pending.User);
-                return ("登录成功", BuildPayload(sessionId, profile, store, settings, credentials.TrustedLoginToken, schedule.Payload, connected: true));
-            }
-            catch
-            {
-                if (!string.IsNullOrWhiteSpace(sessionId)) { _dataRoot.Sessions().Remove(sessionId); _traditionalJwSessions.Remove(sessionId); }
-                else { jwSession.Dispose(); }
-                if (previousJwSession is null) _dataRoot.JwSessions().Remove(pending.User);
-                else _dataRoot.JwSessions().Save(previousJwSession);
-                if (pending.PreviousCredentials is null) { _dataRoot.Credentials().Remove(pending.User); }
-                else { _dataRoot.Credentials().Save(pending.PreviousCredentials); }
-                snapshot.Restore();
-                throw;
-            }
         }
     }
 
-    public int SessionCount => _dataRoot.Sessions().Count();
+    private AuthPayload CommitLogin(PendingProtocolLogin pending, XkeStudentStore student, StudentProfileDocument profile,
+        TraditionalJwClient jwSession, JwScheduleFetchResult week)
+    {
+        var saved = student.LoadProfile();
+        if (saved is not null) profile = WithNickname(profile, saved.Nickname, saved.UseNickname);
+        var settings = AuthSettingsCatalog.WithPreloginMode(student.LoadPreferences() ?? AuthSettingsCatalog.CreateDefault(), pending.PreloginMode);
+        var previousToken = _dataRoot.Credentials().Load(pending.User)?.TrustedLoginToken;
+        var credentials = new StoredCredentialDocument
+        {
+            User = pending.User,
+            Password = pending.Password,
+            StudentId = profile.StudentId,
+            TrustedLoginToken = string.IsNullOrWhiteSpace(previousToken) ? CreateTrustedLoginToken() : previousToken,
+            UpdatedAt = DateTimeOffset.Now.ToString("O"),
+        };
+        student.SaveProfile(profile);
+        student.SavePreferences(settings);
+        _dataRoot.Credentials().Save(credentials);
+        _dataRoot.JwSessions().Save(jwSession.ExportStoredSession());
+        var sessionId = _dataRoot.Sessions().Create(pending.User, profile.StudentId, pending.PreloginMode).SessionId;
+        try
+        {
+            var schedule = _scheduleService.SaveInitialWeek(sessionId, week);
+            _traditionalJwSessions.Store(sessionId, jwSession);
+            _automatic?.Reset(pending.User);
+            if (_desktop) _ownedSessions.TryAdd(sessionId, 0);
+            return BuildPayload(sessionId, profile, student, settings, credentials.TrustedLoginToken, schedule, connected: true);
+        }
+        catch
+        {
+            _dataRoot.Sessions().Remove(sessionId);
+            _traditionalJwSessions.Remove(sessionId);
+            _ownedSessions.TryRemove(sessionId, out _);
+            throw;
+        }
+    }
+
+    public int SessionCount => _desktop ? _ownedSessions.Count : _dataRoot.Sessions().Count();
 
     public (string Message, AuthPayload Payload) TrustedLogin(TrustedLoginRequest request)
     {
@@ -214,6 +219,11 @@ public sealed class AuthService : IDisposable
     }
 
     public (string Message, string User, AuthPayload Payload) DesktopBootstrap()
+    {
+        lock (_bootstrapGate) return RestoreDesktopSession();
+    }
+
+    private (string Message, string User, AuthPayload Payload) RestoreDesktopSession()
     {
         if (ActiveSessionId is { } active && _dataRoot.Sessions().Load(active) is { } current)
         {
@@ -250,11 +260,11 @@ public sealed class AuthService : IDisposable
         return ("会话有效", BuildPayload(sessionId, context.Profile, context.StudentStore, context.Settings, touchedCredentials.TrustedLoginToken, cachedSchedule, connected: _traditionalJwSessions.TryGet(sessionId, out _)));
     }
 
-    public async Task<(string Message, object Payload)> ConnectProtocolAsync(string sessionId, CancellationToken cancellationToken = default)
+    public async Task<(string Message, object Payload)> ConnectProtocolAsync(string sessionId, CancellationToken cancellationToken = default, bool renew = false)
     {
         var context = LoadContext(sessionId);
-        if (_traditionalJwSessions.TryGet(sessionId, out _)
-            || await TryRestorePersistedJwSessionAsync(sessionId, context.Credentials, cancellationToken).ConfigureAwait(false))
+        if (!renew && (_traditionalJwSessions.TryGet(sessionId, out _)
+            || await TryRestorePersistedJwSessionAsync(sessionId, context.Credentials, cancellationToken).ConfigureAwait(false)))
         {
             var result = GetSession(sessionId);
             return ("教务会话已连接", result.Payload);
@@ -281,9 +291,12 @@ public sealed class AuthService : IDisposable
     public (string Message, AuthPreferencesPayload Payload) UpdatePreferences(string sessionId, PreferencesRequest request)
     {
         var context = LoadContext(sessionId);
-        var updatedSettings = AuthSettingsCatalog.Apply(context.Settings, request);
-        updatedSettings = AuthSettingsCatalog.WithPreloginMode(updatedSettings, updatedSettings.Auth.PreloginMode);
-        context.StudentStore.SavePreferences(updatedSettings);
+        AuthSettingsCatalog.ValidateNetworkPatch(request.Network);
+        var updatedSettings = context.StudentStore.UpdatePreferences(current =>
+        {
+            var next = AuthSettingsCatalog.Apply(current ?? context.Settings, request);
+            return AuthSettingsCatalog.WithPreloginMode(next, next.Auth.PreloginMode);
+        });
         if (context.Settings.Auth.AutoCaptchaEnabled != updatedSettings.Auth.AutoCaptchaEnabled)
         {
             if (updatedSettings.Auth.AutoCaptchaEnabled) _automatic?.Reset(context.Session.User);
@@ -374,6 +387,7 @@ public sealed class AuthService : IDisposable
         _automatic?.Cancel(session.User);
         Interlocked.CompareExchange(ref _activeSessionId, null, sessionId);
         _dataRoot.Sessions().Remove(sessionId);
+        _ownedSessions.TryRemove(sessionId, out _);
         _traditionalJwSessions.Remove(sessionId);
         _dataRoot.JwSessions().Remove(session.User);
         return "已注销";
@@ -505,6 +519,7 @@ public sealed class AuthService : IDisposable
             throw;
         }
 
+        if (_desktop) _ownedSessions.TryAdd(sessionResult.SessionId, 0);
         return new RestoredTrustedWorkspace(
             refreshedCredentials.User,
             BuildPayload(sessionResult.SessionId, profile, studentStore, settings, refreshedCredentials.TrustedLoginToken, cachedSchedule, connected: false));
@@ -652,91 +667,6 @@ public sealed class AuthService : IDisposable
             ?? throw new AuthException(401, "会话不存在或已过期，请重新登录");
     }
 
-    private sealed class StudentInitializationSnapshot : IDisposable
-    {
-        private readonly string _dataRootPath;
-        private readonly string _studentDirectory;
-        private readonly string _snapshotDirectory;
-        private readonly bool _existed;
-
-        private StudentInitializationSnapshot(string dataRootPath, string studentDirectory, string snapshotDirectory, bool existed)
-        {
-            _dataRootPath = dataRootPath;
-            _studentDirectory = studentDirectory;
-            _snapshotDirectory = snapshotDirectory;
-            _existed = existed;
-        }
-
-        public static StudentInitializationSnapshot Capture(XkeDataRoot dataRoot, XkeStudentStore studentStore)
-        {
-            var snapshotDirectory = Path.Combine(dataRoot.RootPath, ".auth_init_snapshots", Guid.NewGuid().ToString("N"));
-            var existed = Directory.Exists(studentStore.StudentDirectory);
-            if (existed)
-            {
-                CopyDirectory(studentStore.StudentDirectory, snapshotDirectory);
-            }
-
-            return new StudentInitializationSnapshot(dataRoot.RootPath, studentStore.StudentDirectory, snapshotDirectory, existed);
-        }
-
-        public void Restore()
-        {
-            if (Directory.Exists(_studentDirectory))
-            {
-                EnsureCanDelete(_studentDirectory);
-                Directory.Delete(_studentDirectory, recursive: true);
-            }
-
-            if (_existed)
-            {
-                CopyDirectory(_snapshotDirectory, _studentDirectory);
-            }
-        }
-
-        public void Dispose()
-        {
-            if (Directory.Exists(_snapshotDirectory))
-            {
-                EnsureCanDelete(_snapshotDirectory);
-                Directory.Delete(_snapshotDirectory, recursive: true);
-            }
-
-            var parent = Path.GetDirectoryName(_snapshotDirectory);
-            if (!string.IsNullOrWhiteSpace(parent)
-                && Directory.Exists(parent)
-                && !Directory.EnumerateFileSystemEntries(parent).Any())
-            {
-                EnsureCanDelete(parent);
-                Directory.Delete(parent);
-            }
-        }
-
-        private void EnsureCanDelete(string path)
-        {
-            var fullPath = Path.GetFullPath(path);
-            var fileName = Path.GetFileName(fullPath);
-            // Rollback can delete partially initialized student data, but only
-            // after proving the target stays below the active .NET data root.
-            if (fileName.Length == 0 || !XkeDataRoot.IsPathInsideRoot(_dataRootPath, fullPath))
-            {
-                throw new InvalidOperationException($"Refusing to delete unsafe initialization path: {fullPath}");
-            }
-        }
-
-        private static void CopyDirectory(string sourceDirectory, string destinationDirectory)
-        {
-            Directory.CreateDirectory(destinationDirectory);
-            foreach (var file in Directory.EnumerateFiles(sourceDirectory))
-            {
-                File.Copy(file, Path.Combine(destinationDirectory, Path.GetFileName(file)), overwrite: true);
-            }
-
-            foreach (var directory in Directory.EnumerateDirectories(sourceDirectory))
-            {
-                CopyDirectory(directory, Path.Combine(destinationDirectory, Path.GetFileName(directory)));
-            }
-        }
-    }
     private sealed record AuthContext(
         StoredSessionDocument Session,
         StoredCredentialDocument Credentials,
@@ -750,11 +680,19 @@ public sealed class AuthService : IDisposable
 
     public void Dispose()
     {
+        if (_desktop)
+        {
+            foreach (var id in _ownedSessions.Keys)
+            {
+                _dataRoot.Sessions().Remove(id);
+                _ownedSessions.TryRemove(id, out _);
+            }
+        }
         foreach (var pair in _protocolLogins)
         {
             if (_protocolLogins.TryRemove(pair.Key, out var pending)) pending.Protocol.Dispose();
         }
     }
 
-    private sealed record PendingProtocolLogin(string User, string Password, string PreloginMode, StoredCredentialDocument? PreviousCredentials, DirectJwLoginProtocol Protocol, DateTimeOffset ExpiresAt, long Generation, bool Authenticated);
+    private sealed record PendingProtocolLogin(string User, string Password, string PreloginMode, DirectJwLoginProtocol Protocol, DateTimeOffset ExpiresAt, long Generation, bool Authenticated);
 }

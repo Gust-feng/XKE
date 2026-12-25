@@ -14,6 +14,31 @@ public sealed class ScheduleCalendarTests
 {
     private const string Term = "2026-2027-1";
 
+    [Fact]
+    public async Task DesktopOwnsOnlyItsNewSessionsAndReusesOneConcurrentBootstrap()
+    {
+        using var data = new TemporaryDirectory();
+        using var web = new TemporaryWebRoot();
+        var root = Seed(data.RootPath);
+        SaveWeek(root.ForStudent("CAL001").Schedules(), Term, 3, "2026-09-21", "course", "2026-10-01T00:00:00Z");
+        var other = root.Sessions().Create("elsewhere", "other", "auto");
+        await using (var app = XkeWebHostApplication.Create(options: new XkeWebHostOptions
+        {
+            AuthDataRootPath = data.RootPath, WebRootPath = web.RootPath, HostMode = "desktop-webview",
+            EnableBackgroundTasks = false, ScheduleApiOptions = new ScheduleApiOptions(),
+        }))
+        {
+            var auth = app.Services.GetRequiredService<AuthService>();
+            var sessions = await Task.WhenAll(Enumerable.Range(0, 5).Select(_ => Task.Run(() => auth.DesktopBootstrap().Payload.SessionId)));
+            Assert.Single(sessions.Distinct());
+            Assert.Equal(1, auth.SessionCount);
+            Assert.Equal(2, root.Sessions().Count());
+        }
+        Assert.Equal(1, root.Sessions().Count());
+        Assert.NotNull(root.Sessions().Load(other.SessionId));
+        Assert.NotNull(root.Credentials().Load("synthetic-user"));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -42,6 +67,11 @@ public sealed class ScheduleCalendarTests
         Assert.Equal("current course", Assert.Single(Assert.IsType<List<object?>>(restored["rows"]).Cast<Dictionary<string, object?>>())["course_name"]);
 
         var service = app.Services.GetRequiredService<ScheduleService>();
+        var weekBatch = service.LoadLocalWeeks(login.Payload.SessionId, Term);
+        Assert.Equal($"第{currentWeek}周", Assert.Single(weekBatch)["week_label"]);
+        Assert.DoesNotContain("_file", weekBatch[0].Keys);
+        Assert.Equal(2, service.LoadLocalWeeks(login.Payload.SessionId, "2024-2025-1").Count);
+        Assert.Throws<ScheduleException>(() => service.LoadLocalWeeks(login.Payload.SessionId, ""));
         var selected = service.LoadLocal(login.Payload.SessionId, $"第{currentWeek}周", "preferred").Payload;
         Assert.Equal(Term, Assert.IsType<Dictionary<string, object?>>(selected["term"])["academic_term"]);
         var missing = Assert.Throws<ScheduleException>(() => service.LoadLocal(login.Payload.SessionId, "第11周", "preferred"));

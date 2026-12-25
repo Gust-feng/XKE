@@ -73,8 +73,8 @@ describe('personal app entry', () => {
     state.current.captcha = { kind: 'captcha', purpose: 'login', id: 'expired-captcha', image: 'data:image/png;base64,AAAA', expiresAt: 0 }
     const html = render()
     expect(html).toContain('已过期')
-    expect(html).toContain('>重试</button>')
-    expect(html).toMatch(/<button type="submit"[^>]*disabled=""/)
+    expect(html).toContain('>重新登录</button>')
+    expect(html).not.toContain('<button type="submit"')
     expect(html).not.toContain('请重新发起')
   })
 
@@ -332,6 +332,7 @@ describe('lesson blocks and classroom cues', () => {
     expect(html).toMatch(/class="sw-cell [^"]*is-todaycell[^"]*is-target[^"]*is-live/)
     expect(html).not.toContain('>换教室</em>')
     expect(html).not.toContain(' title=')
+    expect(html).toContain('中秋节')
   })
 
   it('during the gap the card counts down to continuation instead of claiming teaching is live', () => {
@@ -593,12 +594,12 @@ describe('quiet network information hierarchy', () => {
     expect(html).not.toContain('class="nc"')
     expect(html).not.toContain('>认证门户<')
   })
-  it('retains the missing actual-IP state without any static-IP configuration', () => {
+  it('hides the missing IP row without any static-IP configuration', () => {
     ready()
     state.current.net!.ip = null
     state.current.networkConfig = { settings: account().network, campus_account: 'SYNTHETIC', credentials: {} }
     const html = render()
-    expect(html).toContain('<dt>IP</dt><dd class="num lat">未获取')
+    expect(html).not.toContain('<dt>IP</dt>')
     expect(html).not.toContain('手动 IP')
     expect(html).not.toContain('子网前缀')
     expect(html).not.toContain('>网关<')
@@ -714,6 +715,17 @@ describe('latest-term settings summary', () => {
 
 
 describe('network status word fallbacks', () => {
+  it('shows internet access separately from campus connectivity', () => {
+    const user = workspace()
+    Object.assign(state.current, { phase: 'ready', user, settings: user.settings, view: 'net',
+      net: { online: true, internet: true, campusConnected: false, devices: [] } })
+    const html = render()
+    expect(html).toContain('>外网可用</span>')
+    expect(html).toContain('>校园网未连接</i>')
+    expect(html).not.toContain('外网可用 · 校园网未连接')
+    expect(html).not.toContain('校园网已连接')
+    expect(html).toContain('aria-label="ONLINE"')
+  })
   it.each([
     { online: null, error: '', word: 'CHECKING', status: '正在读取网络状态' },
     { online: null, error: '网络状态暂时无法读取', word: 'UNKNOWN', status: '网络状态读取失败' },
@@ -771,6 +783,17 @@ describe('reminder and automatic schedule settings', () => {
     expect(html).toContain('<span>45</span>')
     expect(html).not.toContain('<span>5</span>')
     expect(state.current.updateSettings).not.toHaveBeenCalled()
+  })
+  it('shows Windows approval and does not disguise unavailable desktop settings as off', () => {
+    ready()
+    Object.assign(state.current.settings!, { desktopSupported: true, launchAtLogin: true, startupRegistered: true, startupAllowed: false })
+    const html = render()
+    expect(html).toContain('Windows 已禁用')
+    expect(html).toContain('启动时隐藏到托盘')
+    expect(html).toContain('关闭时收起到托盘')
+    state.current.settings!.desktopUnavailable = true
+    expect(render()).toContain('读取失败')
+    expect(render()).not.toContain('aria-label="开机启动"')
   })
   it('keeps settings rows to their primary labels and controls without duplicating campus network', () => {
     ready()
@@ -895,7 +918,8 @@ describe('optional network extension plugin UI', () => {
     expect(html).toContain('>开启</button>')
     expect(html).not.toContain('内置账号')
     expect(html).not.toContain('扩展配置')
-    expect(html).toContain('心跳间隔')
+    expect(html).not.toContain('心跳间隔')
+    expect(html).not.toContain('自动保持连接')
     const advanced = html.slice(html.indexOf('<details class="nc-advanced"'))
     expect(advanced).toContain('认证网关')
     expect(advanced).toContain('MAC 覆盖')
@@ -928,41 +952,7 @@ describe('optional network extension plugin UI', () => {
       macDisplay: '',
     }
     const emptyHtml = render()
-    expect(emptyHtml).toContain('请先完善扩展配置')
-    expect(emptyHtml).toContain('前往完善扩展配置')
-  })
-
-  it('renders original bandwidth aggregation bar states for unsupported, setup-needed, and ready', () => {
-    readyNet()
-    state.current.net!.online = true
-    state.current.net!.internet = true
-    state.current.aggregation = {
-      supported: false, state: 'unsupported', running: false, interface_name: '', fallback_ip: '',
-      socks5_listen: '', http_listen: '', strategy: 'round-robin', system_proxy_enabled: false, elevated: false,
-      uptime_seconds: 0, total_conns: 0, active_conns: 0, bytes_down: 0, bytes_up: 0,
-      down_bytes_per_sec: 0, up_bytes_per_sec: 0, healthy_ips: 0, configured_ips: 0, missing_ips: [], per_ip: [], message: '',
-    }
-    const unsupportedHtml = render()
-    expect(unsupportedHtml).toContain('aria-label="带宽聚合"')
-    expect(unsupportedHtml).toContain('协议服务暂未接入')
-    expect(unsupportedHtml).toContain('>参数</button>')
-
-    state.current.aggregation = {
-      ...state.current.aggregation,
-      supported: true, state: 'unconfigured', configured_ips: 0, healthy_ips: 0,
-    }
-    const unconfiguredHtml = render()
-    expect(unconfiguredHtml).toContain('可一键配置当前网卡')
-    expect(unconfiguredHtml).toContain('>开启</button>')
-
-    state.current.aggregation = {
-      ...state.current.aggregation,
-      supported: true, state: 'stopped', configured_ips: 3, healthy_ips: 3,
-    }
-    const readyHtml = render()
-    expect(readyHtml).toContain('3</span> IP')
-    expect(readyHtml).toContain('轮询')
-    expect(readyHtml).toContain('>开启</button>')
-    expect(readyHtml).toContain('>参数</button>')
+    expect(emptyHtml).not.toContain('请先完善扩展配置')
+    expect(emptyHtml).toContain('>配置扩展</button>')
   })
 })

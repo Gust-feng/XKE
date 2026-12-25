@@ -16,6 +16,9 @@ public sealed class ScheduleRequest
     [JsonPropertyName("term_label")]
     public string TermLabel { get; init; } = string.Empty;
 
+    [JsonPropertyName("operation_id")]
+    public string? OperationId { get; init; }
+
     [JsonPropertyName("academic_term")]
     public string AcademicTerm { get; init; } = string.Empty;
 }

@@ -1,5 +1,12 @@
 # 发布与自动更新（2026-10-17起）
 
+## 2026-12-25 v1.0.8 发布候选与 .NET 10 LTS（最新）
+
+用户确认迁移 .NET 10，由维护方统领整体发布验收。13 个源码/测试项目改为 net10.0/net10.0-windows；保留历史解决方案名和已发布 Windows Run 注册项名称以免升级产生重复记录。CI 使用 SDK 10.0.405，正式包固定三套 win-x64 .NET 10.0.16 运行时，发布门禁继续拒绝版本不符、私有配置、未验证资源。Vite 由受影响的 8.3.3 更新至 8.4.6，npm 与 NuGet 审计未报告已知漏洞。Tensor 9.0.0 官方包在 net10.0 目标选用 lib/net9.0 资产，核对 NuGet 原文件后更新精确 SHA256；不跳过 OCR 哈希检查。许可证说明更新为实际运行时包，补 AngleSharp、Velopack MIT 声明。新增 CI 合成空白张量实际原生模型推理测试，不使用真实学校验证码。
+
+版本一致性 Directory.Build.props、frontend/package.json、package-lock.json 为 1.0.8；发布说明 .github/release-notes/1.0.8.md。前端444通过，类型/lint/runtime build/隔离HTTP集成通过；后端全解决方案586项通过（584项常规测试、1项原生OCR、1项固定端口测试）；82项发布门禁通过。真实自包含六资产包已由 Velopack 1.2.161 生成，Setup 约109 MiB，Portable 与 full 包各约101.5 MiB，路径 artifacts/releases/1.0.8；三套runtime10.0.16及更新包/feed/校验全部确认。便携包解压到仓库外独立空数据根，通过真实 desktop launcher 启动，app_version=1.0.8、sessions=0、build=0b8019ea01c1144a、update_supported=true，窗口就绪并正常关闭；固定端口回归单独通过。开发版使用同一自包含发布内容但未安装，原 %LOCALAPPDATA%/.XKE/data、桌面设置均保留；health sessions=1、build一致，PID15040。真实账户恢复已验证；未安装正式包，未覆盖安装版，未声称已做新机安装、正式在线跨版本更新或真实 Authenticode 签名。公开发布仍由 GitHub Actions 按原机制构建、草稿上传回验并正式公开。2026-12-25 21:01 用户明确确认提交、推送并正式发布 v1.0.8；仅允许审核范围中的源码、测试、依赖锁定、发布配置及脱敏说明进入发布提交。先 main 验证通过，再创建一致标签并由 Actions 发布；不得覆盖历史发布、包含本地缓存/配置或安装替换用户现有版本。
+
+
 ## 2026-10-20 V1.0.2正式发布
 
 用户已授权本轮必要源码提交、同步main、v1.0.2标签与GitHub Actions发布。本次内容为可信账号本地验证码自动识别、完整刷新扫描与原生窗口内容就绪；首次人工门槛、手动回退、原数据根保留。先跑CI验证，再构建草稿并下载回验七个资产，完成后公开；本地候选不直接替代Actions产物。

@@ -13,7 +13,7 @@ $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
 $project = Join-Path $repoRoot 'tests/Xke.FrontendIntegrationHost/Xke.FrontendIntegrationHost.csproj'
 & dotnet build $project --verbosity quiet
 if ($LASTEXITCODE -ne 0) { throw 'Synthetic integration host build failed.' }
-$dll = Join-Path $repoRoot 'tests/Xke.FrontendIntegrationHost/bin/Debug/net8.0/Xke.FrontendIntegrationHost.dll'
+$dll = Join-Path $repoRoot 'tests/Xke.FrontendIntegrationHost/bin/Debug/net10.0/Xke.FrontendIntegrationHost.dll'
 $scratch = Join-Path ([IO.Path]::GetTempPath()) ('xke-integration-check-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $scratch | Out-Null
 $out = Join-Path $scratch 'stdout.log'

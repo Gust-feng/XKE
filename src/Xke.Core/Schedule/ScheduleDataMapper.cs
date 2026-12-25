@@ -127,7 +127,9 @@ public static class ScheduleDataMapper
         payload["cached"] = cached;
         payload["data_origin"] = dataOrigin;
         payload["retrieval_channel"] = payload.GetValueOrDefault("retrieval_channel")?.ToString() ?? "direct_jw";
-        payload["updated_at"] = NormalizeTimestamp(payload.GetValueOrDefault("updated_at"));
+        // Reading a cache with no capture time must not turn it into today's newest revision.
+        payload["updated_at"] = cached ? payload.GetValueOrDefault("updated_at")?.ToString() ?? string.Empty
+            : NormalizeTimestamp(payload.GetValueOrDefault("updated_at"));
         payload["file_updated_at"] = payload.GetValueOrDefault("_file_updated_at")?.ToString()
             ?? payload.GetValueOrDefault("file_updated_at")?.ToString()
             ?? string.Empty;

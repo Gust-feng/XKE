@@ -13,7 +13,7 @@ export function AuthPanel() {
 
 /** Credentials disappear when the panel closes; both login and continuation are cancellable. */
 function AuthForm({ initial }: { initial: boolean }) {
-  const { captcha, authBusy, authError, login, connect, submitCaptcha, cancelAuth, user } = useStore()
+  const { captcha, authBusy, authError, login, connect, submitCaptcha, cancelAuth, openAuth, sync, user } = useStore()
   const [account, setAccount] = useState(user?.student.student_id || '')
   const [password, setPassword] = useState('')
   const [entry, setEntry] = useState({ id: captcha?.id, code: '' })
@@ -68,8 +68,14 @@ function AuthForm({ initial }: { initial: boolean }) {
           </>
         )}
         <div className="runtime-actions auth-actions">
-          <button type="submit" className="sw-btn" disabled={authBusy || !!captcha && (!code.trim() || seconds === 0)}>{authBusy ? '处理中…' : captcha ? '确认' : initial ? '认证' : '连接'}</button>
-          {(!initial || captcha || authBusy) && <button type="button" className="sw-btn" onClick={cancel}>{captcha && seconds === 0 ? '重试' : '取消'}</button>}
+          {captcha && seconds === 0
+            ? <button type="button" className="sw-btn" disabled={authBusy} onClick={() => {
+              if (captcha.purpose === 'schedule') void sync()
+              else if (captcha.purpose === 'connect') void connect()
+              else openAuth()
+            }}>{captcha.purpose === 'login' ? '重新登录' : '重新获取'}</button>
+            : <button type="submit" className="sw-btn" disabled={authBusy || !!captcha && !code.trim()}>{authBusy ? '处理中…' : captcha ? '确认' : initial ? '认证' : '连接'}</button>}
+          {(!initial || captcha || authBusy) && <button type="button" className="sw-btn" onClick={cancel}>取消</button>}
           {(authError || captcha?.message) && <span className="auth-feedback" role="alert">{authError || captcha?.message}</span>}
         </div>
       </form>

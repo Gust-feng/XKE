@@ -6,7 +6,7 @@ import { useStore } from '../../lib/store-context'
 export function NetworkRail() {
   const { net, kick, refreshNet, netBusy, sheet, openSheet } = useStore()
   const devices = net && net.devicesSupported !== false ? net.devices : []
-  const on = !!net?.online && !netBusy
+  const on = !!net?.online && net.campusConnected !== false && !netBusy
   const modeTag = net?.providerLabel && net.providerLabel !== '校园网' ? ` · ${net.providerLabel}` : ''
   return <div className="one-nr">
     <section className="one-nr-account" data-on={on || undefined} aria-busy={netBusy}>
@@ -15,9 +15,9 @@ export function NetworkRail() {
           <path d="M20 11a8 8 0 1 0-2 6" /><path d="M20 5v6h-6" />
         </svg>
       </button></h3>
-      <dl className="one-nr-facts">
-        <div className="is-wide"><dt>IP</dt><dd className="num lat">{net ? net.ip || '未获取' : '读取中'}</dd></div>
-      </dl>
+      {net?.ip && <dl className="one-nr-facts">
+        <div className="is-wide"><dt>IP</dt><dd className="num lat">{net.ip}</dd></div>
+      </dl>}
     </section>
     <button
       type="button"

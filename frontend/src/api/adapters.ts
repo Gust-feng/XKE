@@ -102,6 +102,7 @@ export function adaptSettings(account: AccountSettingsDto, id: string, desktop?:
     launchAtLogin: desktop?.settings.launch_at_startup ?? false,
     silentStartup: desktop?.settings.silent_startup ?? false, closeToTray: desktop?.settings.close_to_tray ?? true,
     desktopSupported: !!desktop, startupRegistered: desktop?.startup_registered,
+    startupAllowed: desktop?.startup_allowed, startupManagedElsewhere: desktop?.startup_managed_elsewhere,
   }
 }
 export function settingsPatches(patch: Partial<Settings>) {

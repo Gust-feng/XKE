@@ -39,7 +39,7 @@ public sealed class XkeSessionStore
     public string Save(string sessionId, StoredSessionDocument session)
     {
         var path = GetPath(sessionId);
-        _protectedJson.Write(path, session);
+        AtomicFile.Write(path, temp => _protectedJson.Write(temp, session));
         return _root.RelativePath(path);
     }
 

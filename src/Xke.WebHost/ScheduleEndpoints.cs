@@ -17,7 +17,7 @@ public static partial class XkeWebHostApplication
 
         schedule.MapGet("/semester", async (ScheduleService service, HttpContext context) =>
         {
-            var result = await service.FetchSemesterAsync(ResolveSessionId(context), ResolveQueryValue(context, "academic_term"), context.RequestAborted);
+            var result = await service.FetchSemesterAsync(ResolveSessionId(context), ResolveQueryValue(context, "academic_term"), context.RequestAborted, ResolveQueryValue(context, "operation_id"));
             return Ok(result.Message, result.Payload);
         });
         schedule.MapGet("/semester/local", (ScheduleService service, HttpContext context) =>
@@ -25,6 +25,8 @@ public static partial class XkeWebHostApplication
             var result = service.LoadLocalSemester(ResolveSessionId(context), ResolveQueryValue(context, "academic_term"));
             return Ok(result.Message, result.Payload);
         });
+        schedule.MapGet("/weeks/local", (ScheduleService service, HttpContext context) =>
+            Ok("本地周课表已加载", service.LoadLocalWeeks(ResolveSessionId(context), ResolveQueryValue(context, "academic_term"))));
         schedule.MapGet("/local", (ScheduleService scheduleService, HttpContext context) =>
         {
             var sessionId = ResolveSessionId(context);

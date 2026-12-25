@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
     <CaptchaAssetsRoot>$(MSBuildThisFileDirectory)..\..\artifacts\captcha-assets</CaptchaAssetsRoot>
@@ -41,9 +41,6 @@
     <None Include="$(PkgMicrosoft_ML_OnnxRuntime)/ThirdPartyNotices.txt" Link="ocr/ONNXRUNTIME-NOTICES.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="$(PkgSystem_Numerics_Tensors)/LICENSE.TXT" Link="ocr/TENSORS-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="$(PkgSystem_Numerics_Tensors)/THIRD-PARTY-NOTICES.TXT" Link="ocr/TENSORS-NOTICES.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-  </ItemGroup>
-  <ItemGroup Condition="'$(BandwidthComponentSha256)' != ''">
-    <AssemblyMetadata Include="Xke.Bandwidth.Sha256" Value="$(BandwidthComponentSha256)" />
   </ItemGroup>
   <Target Name="PrepareCaptchaAssets">
     <Exec Command="pwsh -NoProfile -File &quot;$(MSBuildThisFileDirectory)..\..\tools\prepare-captcha-assets.ps1&quot;" />
